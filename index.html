@@ -1,0 +1,2146 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>머리 만짐 · 허리 구부림 감지기</title>
+  <style>
+    :root {
+      --bg: #0b0c0f;
+      --card: #15171c;
+      --cal-card: #111215;
+      --border: #262a33;
+      --text: #f3f4f6;
+      --muted: #8b92a0;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --accent: #3b82f6;
+      --line: #38bdf8;
+      --orange: #ff6b00;
+      /* 5-step heatmap colors */
+      --lvl-1: #432615;
+      --lvl-2: #6d3c1c;
+      --lvl-3: #9e501a;
+      --lvl-4: #d66315;
+      --lvl-5: #ff7315;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      padding: 12px 12px 28px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif;
+      display: flex;
+      justify-content: center;
+    }
+    .app {
+      width: 100%;
+      max-width: 460px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .title {
+      font-size: 15.5px;
+      font-weight: 700;
+      margin: 0;
+    }
+    .badge {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #20242d;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .badge.ok { background: rgba(34,197,94,0.18); color: #86efac; }
+    .badge.warn { background: rgba(245,158,11,0.22); color: #fcd34d; }
+    .badge.danger { background: rgba(239,68,68,0.28); color: #fca5a5; }
+    .badge.away { background: rgba(148,163,184,0.22); color: #cbd5e1; }
+
+    .stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #07080a;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      touch-action: none;
+    }
+    .stage.compact {
+      aspect-ratio: 16 / 7;
+    }
+    video, canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+    canvas {
+      pointer-events: auto;
+      cursor: ns-resize;
+      touch-action: none;
+    }
+    .video-hidden video { opacity: 0.04; }
+
+    .stage-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 16px;
+      background: rgba(7,8,10,0.74);
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+      pointer-events: none;
+      z-index: 3;
+    }
+    .stage-overlay.hidden { display: none; }
+
+    .alert-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .alert-bar.danger {
+      border-color: var(--danger);
+      background: rgba(239,68,68,0.16);
+    }
+    .alert-bar.warn {
+      border-color: var(--warn);
+      background: rgba(245,158,11,0.14);
+    }
+    .alert-bar.away {
+      border-color: #64748b;
+      background: rgba(100,116,139,0.16);
+    }
+    .meta-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .today-chip {
+      color: #ff9c52;
+      font-weight: 700;
+      font-size: 12.5px;
+    }
+    .today-chip.paused {
+      color: #94a3b8;
+    }
+    .count {
+      font-weight: 600;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .btn-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    button {
+      appearance: none;
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 11px 10px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+      background: var(--card);
+      cursor: pointer;
+      transition: opacity 0.15s, background 0.15s;
+    }
+    button:active { opacity: 0.78; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      grid-column: span 2;
+      padding: 13px;
+      font-size: 15px;
+    }
+    button.primary.running {
+      background: #dc2626;
+      border-color: #dc2626;
+    }
+    button.active {
+      background: rgba(59,130,246,0.22);
+      border-color: var(--accent);
+      color: #bfdbfe;
+    }
+    .span-2 { grid-column: span 2; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      transition: opacity 0.15s;
+    }
+    .card.disabled-card { opacity: 0.45; }
+    .line-control-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .line-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .line-row button {
+      padding: 7px 11px;
+      font-size: 13px;
+      border-radius: 8px;
+      white-space: nowrap;
+    }
+    .line-row input[type="range"] {
+      flex: 1;
+      accent-color: var(--line);
+    }
+
+    .error-box {
+      display: none;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(239,68,68,0.16);
+      border: 1px solid rgba(239,68,68,0.5);
+      color: #fecaca;
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+    .error-box.show { display: block; }
+
+    /* =========================================
+       Study Time Record Calendar (Dark Style)
+       ========================================= */
+    .record-section {
+      margin-top: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .tab-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .tab-pill {
+      flex: 1;
+      padding: 9px 14px;
+      border-radius: 999px;
+      border: 1px solid #2b2d34;
+      background: #141518;
+      color: #d4d7de;
+      font-size: 14px;
+      font-weight: 600;
+      text-align: center;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .tab-pill.active {
+      background: var(--orange);
+      border-color: var(--orange);
+      color: #ffffff;
+      font-weight: 700;
+    }
+
+    .cal-box {
+      background: var(--cal-card);
+      border: 1px solid #1e2026;
+      border-radius: 16px;
+      padding: 16px 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .cal-nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 4px;
+    }
+    .cal-nav-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .nav-arrow {
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: #9ca3af;
+      font-size: 13px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+    }
+    .nav-arrow:active { background: rgba(255,255,255,0.08); }
+    .nav-arrow:disabled { opacity: 0.25; cursor: default; }
+    .cal-period-title {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+      color: #f9fafb;
+    }
+    .cal-selected-info {
+      font-size: 11.5px;
+      color: #9ca3af;
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+    }
+
+    /* Daily grid */
+    .weekday-row {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      text-align: center;
+      font-size: 13px;
+      color: #8c919b;
+      padding-bottom: 2px;
+    }
+    .daily-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 2px;
+    }
+    .day-cell {
+      min-height: 60px;
+      padding: 6px 2px 6px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 8px;
+      border: 1px solid transparent;
+      border-radius: 2px;
+      cursor: pointer;
+      user-select: none;
+      transition: border-color 0.12s;
+    }
+    .day-cell.selected { border-color: #d1d5db; }
+    .day-num {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: #d1d5db;
+      line-height: 1;
+      padding: 3px 6px;
+      border-radius: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+    .day-cell.outside .day-num { color: #52565f; }
+    .day-cell.has-time .day-num { color: #ffffff; }
+    .day-cell.is-today .day-num {
+      background: #e5e7eb;
+      color: #111215;
+      font-weight: 700;
+    }
+    .day-time {
+      font-size: 12px;
+      font-weight: 500;
+      color: #f3f4f6;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.2px;
+    }
+
+    /* Weekly grid (5 columns) */
+    .weekly-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 2px;
+    }
+    .week-cell {
+      min-height: 82px;
+      padding: 12px 3px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      border: 1px solid transparent;
+      border-radius: 2px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .week-cell.selected { border-color: #d1d5db; }
+    .week-label {
+      font-size: 12px;
+      color: #9ca3af;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .week-cell.has-time .week-label,
+    .week-cell.is-current .week-label {
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .week-time {
+      font-size: 12px;
+      font-weight: 500;
+      color: #f3f4f6;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.3px;
+    }
+
+    /* Monthly grid (4 columns x 3 rows) */
+    .monthly-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 2px;
+    }
+    .month-cell {
+      min-height: 84px;
+      padding: 14px 4px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      border: 1px solid transparent;
+      border-radius: 2px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .month-cell.selected { border-color: #d1d5db; }
+    .month-label {
+      font-size: 13.5px;
+      color: #9ca3af;
+      font-weight: 500;
+    }
+    .month-cell.has-time .month-label,
+    .month-cell.is-current .month-label {
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .month-time {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: #f3f4f6;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Heatmap background levels */
+    .lvl-1 { background: var(--lvl-1); }
+    .lvl-2 { background: var(--lvl-2); }
+    .lvl-3 { background: var(--lvl-3); }
+    .lvl-4 { background: var(--lvl-4); }
+    .lvl-5 { background: var(--lvl-5); }
+
+    /* Calendar Footer (Legend + Total) */
+    .cal-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+    }
+    .legend-bar {
+      display: inline-flex;
+      border-radius: 3px;
+      overflow: hidden;
+      font-size: 10px;
+      font-weight: 600;
+      color: rgba(255,255,255,0.88);
+      font-variant-numeric: tabular-nums;
+    }
+    .legend-seg {
+      padding: 3px 5px;
+      min-width: 24px;
+      text-align: center;
+      white-space: nowrap;
+    }
+    .cal-total {
+      font-size: 12.5px;
+      color: #9ca3af;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    /* Backup/Restore Row */
+    .backup-row {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+    .mini-btn {
+      padding: 6px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #9ca3af;
+      background: #141519;
+      border: 1px solid #242730;
+      border-radius: 8px;
+    }
+
+    /* Pure black blank overlay for power-save mode */
+    .dim-overlay {
+      position: fixed;
+      inset: 0;
+      background: #000000;
+      z-index: 999;
+      display: none;
+      touch-action: manipulation;
+    }
+    .dim-overlay.show { display: block; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="header">
+      <h1 class="title">머리 만짐 · 허리 구부림 감지기</h1>
+      <span id="statusBadge" class="badge">대기 중</span>
+    </div>
+
+    <div id="errorBox" class="error-box"></div>
+
+    <div id="stage" class="stage">
+      <video id="video" playsinline webkit-playsinline muted autoplay></video>
+      <canvas id="canvas"></canvas>
+      <div id="stageOverlay" class="stage-overlay">
+        <b>감지 시작</b>을 누르면 전면 카메라가 켜집니다.<br/>
+        파란 가로선을 <b>머리끝(정수리) 바로 아래</b>로 드래그해 맞추세요.
+      </div>
+    </div>
+
+    <div id="alertBar" class="alert-bar">
+      <span id="statusText">카메라 꺼짐</span>
+      <span class="meta-right">
+        <span id="todayLive" class="today-chip">오늘 0:00:00</span>
+        <span class="count">감지 <b id="touchCount">0</b>회</span>
+      </span>
+    </div>
+
+    <div id="lineCard" class="card">
+      <div class="line-control-head">
+        <span id="lineTitle" style="color:#7dd3fc;">허리 기준선 · 머리끝 기준 (드래그 가능)</span>
+        <span id="lineVal" style="color:var(--muted); font-variant-numeric:tabular-nums;">38%</span>
+      </div>
+      <div class="line-row">
+        <button id="lineUpBtn">▲ 위로</button>
+        <input id="lineRange" type="range" min="5" max="90" step="1" value="38" />
+        <button id="lineDownBtn">▼ 아래로</button>
+      </div>
+    </div>
+
+    <div class="btn-grid">
+      <button id="toggleBtn" class="primary">감지 시작</button>
+      <button id="postureToggleBtn" class="active">허리감지: ON</button>
+      <button id="autoResumeBtn" class="active">자동 복귀: ON</button>
+      <button id="lockZoneBtn">머리영역 고정: OFF</button>
+      <button id="hideVideoBtn">화면 숨김: OFF</button>
+      <button id="awayToggleBtn" class="active span-2">자리비움 일시정지: 2분</button>
+      <button id="dimBtn" class="span-2">절전모드</button>
+    </div>
+
+    <!-- Study Record Calendar (Daily / Weekly / Monthly · 2026~2027) -->
+    <section class="record-section" aria-label="공부 감지 시간 기록">
+      <div class="tab-row">
+        <button id="tabDaily" class="tab-pill active" type="button">일간</button>
+        <button id="tabWeekly" class="tab-pill" type="button">주간</button>
+        <button id="tabMonthly" class="tab-pill" type="button">월간</button>
+      </div>
+
+      <div class="cal-box">
+        <div class="cal-nav">
+          <div class="cal-nav-left">
+            <button id="calPrevBtn" class="nav-arrow" type="button" aria-label="이전">◀</button>
+            <span id="calPeriodTitle" class="cal-period-title">2026년 12월</span>
+            <button id="calNextBtn" class="nav-arrow" type="button" aria-label="다음">▶</button>
+          </div>
+          <span id="calSelectedInfo" class="cal-selected-info"></span>
+        </div>
+
+        <div id="calBody"></div>
+
+        <div class="cal-footer">
+          <div id="calLegend" class="legend-bar"></div>
+          <div id="calTotal" class="cal-total"></div>
+        </div>
+      </div>
+
+      <div class="backup-row">
+        <button id="exportBtn" class="mini-btn" type="button">기록 백업</button>
+        <button id="importBtn" class="mini-btn" type="button">기록 복원</button>
+        <input id="importInput" type="file" accept=".json,application/json" class="hidden" />
+      </div>
+    </section>
+  </div>
+
+  <div id="dimOverlay" class="dim-overlay" aria-label="절전모드"></div>
+
+  <script type="module">
+    import { FilesetResolver, HandLandmarker, FaceDetector } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+    // Fixed detection configuration
+    const CONFIG = {
+      GRACE_MS: 2000,          // 유예 2초
+      COOLDOWN_MS: 1000,       // 재알림 1초
+      HEAD_MARGIN: 1.3,        // 머리 범위 1.3배
+      VOLUME: 1.0,             // 알림 볼륨 100%
+      FPS: 3,                  // 절전 3 FPS
+      CROWN_OFFSET_RATIO: 0.35,
+      DAY_START_HOUR: 5        // 05:00 ~ 익일 04:59:59 = 하루 기준
+    };
+
+    const AWAY_OPTIONS_MIN = [2, 3, 5, 1, 0]; // 0 = OFF
+    const MIN_YEAR = 2026;
+    const MAX_YEAR = 2027;
+    const SETTINGS_KEY = "head_posture_settings_v3";
+    const RECORDS_KEY = "head_posture_study_records_v1";
+    const LEGACY_LINE_KEY = "posture_line_top_y_pct_v2";
+
+    // DOM refs
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const stage = document.getElementById("stage");
+    const stageOverlay = document.getElementById("stageOverlay");
+    const statusBadge = document.getElementById("statusBadge");
+    const statusText = document.getElementById("statusText");
+    const alertBar = document.getElementById("alertBar");
+    const todayLiveEl = document.getElementById("todayLive");
+    const touchCountEl = document.getElementById("touchCount");
+    const errorBox = document.getElementById("errorBox");
+
+    const toggleBtn = document.getElementById("toggleBtn");
+    const postureToggleBtn = document.getElementById("postureToggleBtn");
+    const autoResumeBtn = document.getElementById("autoResumeBtn");
+    const lockZoneBtn = document.getElementById("lockZoneBtn");
+    const hideVideoBtn = document.getElementById("hideVideoBtn");
+    const awayToggleBtn = document.getElementById("awayToggleBtn");
+    const dimBtn = document.getElementById("dimBtn");
+    const dimOverlay = document.getElementById("dimOverlay");
+
+    const lineCard = document.getElementById("lineCard");
+    const lineTitle = document.getElementById("lineTitle");
+    const lineRange = document.getElementById("lineRange");
+    const lineVal = document.getElementById("lineVal");
+    const lineUpBtn = document.getElementById("lineUpBtn");
+    const lineDownBtn = document.getElementById("lineDownBtn");
+
+    // Calendar DOM refs
+    const tabDaily = document.getElementById("tabDaily");
+    const tabWeekly = document.getElementById("tabWeekly");
+    const tabMonthly = document.getElementById("tabMonthly");
+    const calPrevBtn = document.getElementById("calPrevBtn");
+    const calNextBtn = document.getElementById("calNextBtn");
+    const calPeriodTitle = document.getElementById("calPeriodTitle");
+    const calSelectedInfo = document.getElementById("calSelectedInfo");
+    const calBody = document.getElementById("calBody");
+    const calLegend = document.getElementById("calLegend");
+    const calTotal = document.getElementById("calTotal");
+    const exportBtn = document.getElementById("exportBtn");
+    const importBtn = document.getElementById("importBtn");
+    const importInput = document.getElementById("importInput");
+
+    // =========================================
+    // Date & 05:00 AM Study-Day Helpers
+    // =========================================
+    function pad2(n) { return String(n).padStart(2, "0"); }
+
+    function dateToKey(d) {
+      return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+    }
+
+    function keyToDate(key) {
+      const [y, m, d] = key.split("-").map(Number);
+      return new Date(y, m - 1, d);
+    }
+
+    function getStudyDayKey(ms = Date.now()) {
+      const shifted = new Date(ms - CONFIG.DAY_START_HOUR * 3600 * 1000);
+      return dateToKey(shifted);
+    }
+
+    function addDays(d, n) {
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+    }
+
+    function formatHM(totalSec) {
+      const mins = Math.floor(totalSec / 60);
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      return `${h}:${pad2(m)}`;
+    }
+
+    function formatHMS(totalSec) {
+      const sec = Math.max(0, Math.floor(totalSec));
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      return `${h}:${pad2(m)}:${pad2(s)}`;
+    }
+
+    function formatHMText(totalSec) {
+      const mins = Math.floor(totalSec / 60);
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      return `${h}H ${pad2(m)}M`;
+    }
+
+    function getHeatLevel(totalSec, thresholdsHours) {
+      if (!totalSec || totalSec <= 0) return 0;
+      const hrs = totalSec / 3600;
+      if (hrs >= thresholdsHours[3]) return 5;
+      if (hrs >= thresholdsHours[2]) return 4;
+      if (hrs >= thresholdsHours[1]) return 3;
+      if (hrs >= thresholdsHours[0]) return 2;
+      return 1;
+    }
+
+    const DAILY_THRESHOLDS = [4, 7, 10, 12];
+    const WEEKLY_THRESHOLDS = DAILY_THRESHOLDS.map(h => h * 6.5);
+    function getMonthlyThresholds(year, month1Based) {
+      const days = new Date(year, month1Based, 0).getDate();
+      const mult = days * (6.5 / 7);
+      return DAILY_THRESHOLDS.map(h => h * mult);
+    }
+
+    // =========================================
+    // Storage: Settings & Study Records
+    // =========================================
+    function clampLinePct(pct) {
+      const n = Number(pct);
+      if (isNaN(n)) return 38;
+      return Math.max(5, Math.min(90, Math.round(n)));
+    }
+
+    function sanitizeAwayMin(v) {
+      const n = Number(v);
+      return AWAY_OPTIONS_MIN.includes(n) ? n : 2;
+    }
+
+    function loadSavedSettings() {
+      const defaults = {
+        postureLinePct: 38,
+        postureEnabled: true,
+        autoResumeEnabled: true,
+        lockedZone: false,
+        videoHidden: false,
+        awayPauseMin: 2,
+        headBox: { x: 0.22, y: 0.06, w: 0.56, h: 0.58 }
+      };
+      try {
+        const raw = localStorage.getItem(SETTINGS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          return {
+            postureLinePct: clampLinePct(parsed.postureLinePct ?? defaults.postureLinePct),
+            postureEnabled: typeof parsed.postureEnabled === "boolean" ? parsed.postureEnabled : defaults.postureEnabled,
+            autoResumeEnabled: typeof parsed.autoResumeEnabled === "boolean" ? parsed.autoResumeEnabled : defaults.autoResumeEnabled,
+            lockedZone: typeof parsed.lockedZone === "boolean" ? parsed.lockedZone : defaults.lockedZone,
+            videoHidden: typeof parsed.videoHidden === "boolean" ? parsed.videoHidden : defaults.videoHidden,
+            awayPauseMin: parsed.awayPauseMin !== undefined ? sanitizeAwayMin(parsed.awayPauseMin) : defaults.awayPauseMin,
+            headBox: parsed.headBox && typeof parsed.headBox.x === "number" ? parsed.headBox : defaults.headBox
+          };
+        }
+        const legacyPct = parseInt(localStorage.getItem(LEGACY_LINE_KEY) || "", 10);
+        if (!isNaN(legacyPct)) defaults.postureLinePct = clampLinePct(legacyPct);
+      } catch (_) {}
+      return defaults;
+    }
+
+    function loadRecords() {
+      try {
+        const raw = localStorage.getItem(RECORDS_KEY);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          const clean = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === "number" && v >= 0) {
+              clean[k] = Math.floor(v);
+            }
+          }
+          return clean;
+        }
+      } catch (_) {}
+      return {};
+    }
+
+    const saved = loadSavedSettings();
+    let studyRecords = loadRecords();
+
+    let postureLineY = saved.postureLinePct / 100;
+    let postureEnabled = saved.postureEnabled;
+    let autoResumeEnabled = saved.autoResumeEnabled;
+    let lockedZone = saved.lockedZone;
+    let videoHidden = saved.videoHidden;
+    let awayPauseMin = saved.awayPauseMin; // 0 = OFF, else minutes
+    let headBox = { ...saved.headBox };
+
+    function saveSettings() {
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+          postureLinePct: Math.round(postureLineY * 100),
+          postureEnabled,
+          autoResumeEnabled,
+          lockedZone,
+          videoHidden,
+          awayPauseMin,
+          headBox
+        }));
+      } catch (_) {}
+    }
+
+    function saveRecords() {
+      try {
+        localStorage.setItem(RECORDS_KEY, JSON.stringify(studyRecords));
+      } catch (_) {}
+    }
+
+    // =========================================
+    // Active Detection Time Tracker & Away Auto-Pause
+    // =========================================
+    let lastTrackMs = null;
+    let trackCarryMs = 0;
+    let unsavedSec = 0;
+    let lastObservedStudyDay = getStudyDayKey();
+
+    // Away-detection state
+    let lastPresenceMs = Date.now();
+    let isAwayPaused = false;
+    // Tracks seconds counted during a continuous unseen window so they are cleanly rolled back once away triggers
+    let unseenAddedByDay = {};
+
+    function clearAwayState() {
+      isAwayPaused = false;
+      lastPresenceMs = Date.now();
+      unseenAddedByDay = {};
+      updateTodayLiveDisplay();
+    }
+
+    function getDaySeconds(key) {
+      return Math.floor(studyRecords[key] || 0);
+    }
+
+    function updateTodayLiveDisplay() {
+      const todayKey = getStudyDayKey();
+      const sec = getDaySeconds(todayKey);
+      todayLiveEl.textContent = (isAwayPaused ? "일시정지 " : "오늘 ") + formatHMS(sec);
+      todayLiveEl.classList.toggle("paused", isAwayPaused);
+    }
+
+    function triggerAwayPause() {
+      if (isAwayPaused) return;
+      isAwayPaused = true;
+      lastTrackMs = null;
+      trackCarryMs = 0;
+      resetViolationState();
+
+      // Subtract the empty-seat waiting buffer so study time stays accurate
+      for (const [k, addedSec] of Object.entries(unseenAddedByDay)) {
+        if (addedSec > 0 && studyRecords[k]) {
+          studyRecords[k] = Math.max(0, studyRecords[k] - addedSec);
+        }
+      }
+      unseenAddedByDay = {};
+      unsavedSec = 0;
+      saveRecords();
+      updateTodayLiveDisplay();
+      if (!dimOverlay.classList.contains("show")) {
+        renderCalendar();
+      }
+    }
+
+    function tickStudyTimer() {
+      const now = Date.now();
+      const currentStudyDay = getStudyDayKey(now);
+
+      // 05:00 AM rollover
+      if (currentStudyDay !== lastObservedStudyDay) {
+        lastObservedStudyDay = currentStudyDay;
+        saveRecords();
+        updateTodayLiveDisplay();
+        renderCalendar();
+      }
+
+      if (wantRunning && streamActive && !isAwayPaused) {
+        if (lastTrackMs === null) {
+          lastTrackMs = now;
+          return;
+        }
+        const deltaMs = now - lastTrackMs;
+        lastTrackMs = now;
+
+        if (deltaMs > 0 && deltaMs <= 15000) {
+          trackCarryMs += deltaMs;
+          const wholeSec = Math.floor(trackCarryMs / 1000);
+          if (wholeSec > 0) {
+            trackCarryMs -= wholeSec * 1000;
+            const key = getStudyDayKey(now - 500);
+            studyRecords[key] = (studyRecords[key] || 0) + wholeSec;
+            unsavedSec += wholeSec;
+
+            // If user hasn't been seen recently while away-pause is enabled, buffer these seconds for rollback
+            if (awayPauseMin > 0 && modelReady && (now - lastPresenceMs > 2000)) {
+              unseenAddedByDay[key] = (unseenAddedByDay[key] || 0) + wholeSec;
+            }
+
+            updateTodayLiveDisplay();
+
+            if (unsavedSec >= 5) {
+              unsavedSec = 0;
+              saveRecords();
+              if (!dimOverlay.classList.contains("show")) {
+                renderCalendar();
+              }
+            }
+          }
+        }
+      } else {
+        if (unsavedSec > 0) {
+          unsavedSec = 0;
+          saveRecords();
+          renderCalendar();
+        }
+        lastTrackMs = null;
+        trackCarryMs = 0;
+      }
+    }
+
+    setInterval(tickStudyTimer, 1000);
+
+    // =========================================
+    // Calendar State & Rendering (2026 ~ 2027)
+    // =========================================
+    const initStudyDate = keyToDate(getStudyDayKey());
+    const initYear = Math.min(MAX_YEAR, Math.max(MIN_YEAR, initStudyDate.getFullYear()));
+    const initMonth = initStudyDate.getMonth() + 1;
+    const initQuarter = Math.floor((initMonth - 1) / 3) + 1;
+
+    let calMode = "daily";
+    let viewYear = initYear;
+    let viewMonth = initMonth;
+    let viewQuarter = initQuarter;
+
+    let selectedDayKey = getStudyDayKey();
+    let selectedWeekKey = null;
+    let selectedMonthKey = `${initYear}-${pad2(initMonth)}`;
+
+    function getMondayOf(d) {
+      const dow = (d.getDay() + 6) % 7;
+      return addDays(d, -dow);
+    }
+
+    function getDisplayDaySeconds(dayKey) {
+      return getDaySeconds(dayKey);
+    }
+
+    function getWeekTotalSeconds(mondayDate) {
+      let sum = 0;
+      for (let i = 0; i < 7; i++) {
+        sum += getDisplayDaySeconds(dateToKey(addDays(mondayDate, i)));
+      }
+      return sum;
+    }
+
+    function getMonthTotalSeconds(year, month1Based) {
+      const days = new Date(year, month1Based, 0).getDate();
+      let sum = 0;
+      for (let d = 1; d <= days; d++) {
+        sum += getDisplayDaySeconds(`${year}-${pad2(month1Based)}-${pad2(d)}`);
+      }
+      return sum;
+    }
+
+    function getQuarterWeeks(year, quarter) {
+      const firstMonthIdx = (quarter - 1) * 3;
+      const qStart = new Date(year, firstMonthIdx, 1);
+      const qEnd = new Date(year, firstMonthIdx + 3, 0);
+      const weeks = [];
+      let cur = getMondayOf(qStart);
+      while (cur <= qEnd) {
+        weeks.push(new Date(cur.getFullYear(), cur.getMonth(), cur.getDate()));
+        cur = addDays(cur, 7);
+      }
+      return weeks;
+    }
+
+    function renderLegend(labels) {
+      calLegend.innerHTML = labels.map((lbl, idx) =>
+        `<span class="legend-seg lvl-${idx + 1}">${lbl}</span>`
+      ).join("");
+    }
+
+    function renderCalendar() {
+      tabDaily.classList.toggle("active", calMode === "daily");
+      tabWeekly.classList.toggle("active", calMode === "weekly");
+      tabMonthly.classList.toggle("active", calMode === "monthly");
+
+      const todayKey = getStudyDayKey();
+      const todayDate = keyToDate(todayKey);
+
+      if (calMode === "daily") {
+        calPeriodTitle.textContent = `${viewYear}년 ${viewMonth}월`;
+        calPrevBtn.disabled = (viewYear === MIN_YEAR && viewMonth === 1);
+        calNextBtn.disabled = (viewYear === MAX_YEAR && viewMonth === 12);
+
+        const selSec = getDisplayDaySeconds(selectedDayKey);
+        const selD = keyToDate(selectedDayKey);
+        calSelectedInfo.textContent = `${selD.getMonth() + 1}/${selD.getDate()} ${formatHMS(selSec)}`;
+
+        const firstOfMonth = new Date(viewYear, viewMonth - 1, 1);
+        const lastOfMonth = new Date(viewYear, viewMonth, 0);
+        const gridStart = getMondayOf(firstOfMonth);
+        const lastDow = (lastOfMonth.getDay() + 6) % 7;
+        const gridEnd = addDays(lastOfMonth, 6 - lastDow);
+
+        let html = `<div class="weekday-row">
+          <span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span><span>일</span>
+        </div><div class="daily-grid">`;
+
+        let cur = new Date(gridStart);
+        while (cur <= gridEnd) {
+          const key = dateToKey(cur);
+          const inMonth = (cur.getFullYear() === viewYear && cur.getMonth() === viewMonth - 1);
+          const sec = inMonth ? getDisplayDaySeconds(key) : 0;
+          const lvl = inMonth ? getHeatLevel(sec, DAILY_THRESHOLDS) : 0;
+          const isToday = (key === todayKey && inMonth);
+          const isSelected = (key === selectedDayKey && inMonth);
+
+          const classes = ["day-cell"];
+          if (!inMonth) classes.push("outside");
+          if (lvl > 0) classes.push(`lvl-${lvl}`, "has-time");
+          if (isToday) classes.push("is-today");
+          if (isSelected) classes.push("selected");
+
+          const timeHtml = (inMonth && sec > 0) ? `<span class="day-time">${formatHM(sec)}</span>` : "";
+
+          html += `<div class="${classes.join(" ")}" data-day="${key}" data-inmonth="${inMonth ? 1 : 0}">
+            <span class="day-num">${cur.getDate()}</span>
+            ${timeHtml}
+          </div>`;
+          cur = addDays(cur, 1);
+        }
+        html += `</div>`;
+        calBody.innerHTML = html;
+
+        const mTotal = getMonthTotalSeconds(viewYear, viewMonth);
+        renderLegend(["0+", "4+", "7+", "10+", "12+"]);
+        calTotal.textContent = `${viewMonth}월: ${formatHMText(mTotal)}`;
+
+        calBody.querySelectorAll(".day-cell").forEach(el => {
+          el.addEventListener("click", () => {
+            if (el.dataset.inmonth !== "1") return;
+            selectedDayKey = el.dataset.day;
+            renderCalendar();
+          });
+        });
+
+      } else if (calMode === "weekly") {
+        calPeriodTitle.textContent = `${viewYear}년 ${viewQuarter}분기`;
+        calPrevBtn.disabled = (viewYear === MIN_YEAR && viewQuarter === 1);
+        calNextBtn.disabled = (viewYear === MAX_YEAR && viewQuarter === 4);
+
+        const weeks = getQuarterWeeks(viewYear, viewQuarter);
+        const currentMonKey = dateToKey(getMondayOf(todayDate));
+        if (!selectedWeekKey) selectedWeekKey = currentMonKey;
+
+        let quarterTotal = 0;
+        let selectedInfoText = "";
+        let html = `<div class="weekly-grid">`;
+
+        weeks.forEach(mon => {
+          const wKey = dateToKey(mon);
+          const sec = getWeekTotalSeconds(mon);
+          quarterTotal += sec;
+          const lvl = getHeatLevel(sec, WEEKLY_THRESHOLDS);
+          const isCurrent = (wKey === currentMonKey);
+          const isSelected = (wKey === selectedWeekKey);
+          if (isSelected) {
+            selectedInfoText = `${mon.getMonth() + 1}.${mon.getDate()}~ ${formatHMS(sec)}`;
+          }
+
+          const classes = ["week-cell"];
+          if (lvl > 0) classes.push(`lvl-${lvl}`, "has-time");
+          if (isCurrent) classes.push("is-current");
+          if (isSelected) classes.push("selected");
+
+          const label = `${mon.getMonth() + 1}. ${mon.getDate()} ~`;
+          const timeHtml = sec > 0 ? `<span class="week-time">${formatHMS(sec)}</span>` : `<span class="week-time"></span>`;
+
+          html += `<div class="${classes.join(" ")}" data-week="${wKey}">
+            <span class="week-label">${label}</span>
+            ${timeHtml}
+          </div>`;
+        });
+
+        html += `</div>`;
+        calBody.innerHTML = html;
+        calSelectedInfo.textContent = selectedInfoText;
+
+        renderLegend(["0+", "26+", "45.5+", "65+", "78+"]);
+        calTotal.textContent = `${viewQuarter}분기: ${formatHMText(quarterTotal)}`;
+
+        calBody.querySelectorAll(".week-cell").forEach(el => {
+          el.addEventListener("click", () => {
+            selectedWeekKey = el.dataset.week;
+            renderCalendar();
+          });
+        });
+
+      } else {
+        calPeriodTitle.textContent = `${viewYear}년`;
+        calPrevBtn.disabled = (viewYear === MIN_YEAR);
+        calNextBtn.disabled = (viewYear === MAX_YEAR);
+
+        const currentMonthKey = `${todayDate.getFullYear()}-${pad2(todayDate.getMonth() + 1)}`;
+        let yearTotal = 0;
+        let selectedInfoText = "";
+        let html = `<div class="monthly-grid">`;
+
+        for (let m = 1; m <= 12; m++) {
+          const mKey = `${viewYear}-${pad2(m)}`;
+          const sec = getMonthTotalSeconds(viewYear, m);
+          yearTotal += sec;
+          const thresholds = getMonthlyThresholds(viewYear, m);
+          const lvl = getHeatLevel(sec, thresholds);
+          const isCurrent = (mKey === currentMonthKey);
+          const isSelected = (mKey === selectedMonthKey);
+          if (isSelected) {
+            selectedInfoText = `${m}월 ${formatHMS(sec)}`;
+          }
+
+          const classes = ["month-cell"];
+          if (lvl > 0) classes.push(`lvl-${lvl}`, "has-time");
+          if (isCurrent) classes.push("is-current");
+          if (isSelected) classes.push("selected");
+
+          const timeHtml = sec > 0 ? `<span class="month-time">${formatHMS(sec)}</span>` : `<span class="month-time"></span>`;
+
+          html += `<div class="${classes.join(" ")}" data-month="${mKey}">
+            <span class="month-label">${m}월</span>
+            ${timeHtml}
+          </div>`;
+        }
+
+        html += `</div>`;
+        calBody.innerHTML = html;
+        calSelectedInfo.textContent = selectedInfoText;
+
+        renderLegend(["0+", "111+", "195+", "279+", "334+"]);
+        calTotal.textContent = `${viewYear}년: ${formatHMText(yearTotal)}`;
+
+        calBody.querySelectorAll(".month-cell").forEach(el => {
+          el.addEventListener("click", () => {
+            selectedMonthKey = el.dataset.month;
+            renderCalendar();
+          });
+        });
+      }
+    }
+
+    tabDaily.addEventListener("click", () => { calMode = "daily"; renderCalendar(); });
+    tabWeekly.addEventListener("click", () => { calMode = "weekly"; renderCalendar(); });
+    tabMonthly.addEventListener("click", () => { calMode = "monthly"; renderCalendar(); });
+
+    calPrevBtn.addEventListener("click", () => {
+      if (calMode === "daily") {
+        if (viewYear === MIN_YEAR && viewMonth === 1) return;
+        viewMonth--;
+        if (viewMonth < 1) { viewMonth = 12; viewYear--; }
+      } else if (calMode === "weekly") {
+        if (viewYear === MIN_YEAR && viewQuarter === 1) return;
+        viewQuarter--;
+        if (viewQuarter < 1) { viewQuarter = 4; viewYear--; }
+      } else {
+        if (viewYear <= MIN_YEAR) return;
+        viewYear--;
+      }
+      renderCalendar();
+    });
+
+    calNextBtn.addEventListener("click", () => {
+      if (calMode === "daily") {
+        if (viewYear === MAX_YEAR && viewMonth === 12) return;
+        viewMonth++;
+        if (viewMonth > 12) { viewMonth = 1; viewYear++; }
+      } else if (calMode === "weekly") {
+        if (viewYear === MAX_YEAR && viewQuarter === 4) return;
+        viewQuarter++;
+        if (viewQuarter > 4) { viewQuarter = 1; viewYear++; }
+      } else {
+        if (viewYear >= MAX_YEAR) return;
+        viewYear++;
+      }
+      renderCalendar();
+    });
+
+    // Backup & Restore JSON
+    exportBtn.addEventListener("click", () => {
+      saveRecords();
+      saveSettings();
+      const payload = {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        records: studyRecords,
+        settings: {
+          postureLinePct: Math.round(postureLineY * 100),
+          postureEnabled,
+          autoResumeEnabled,
+          lockedZone,
+          videoHidden,
+          awayPauseMin,
+          headBox
+        }
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `study_records_${getStudyDayKey()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+
+    importBtn.addEventListener("click", () => importInput.click());
+    importInput.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = "";
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(String(reader.result || "{}"));
+          const incoming = data.records || data;
+          if (!incoming || typeof incoming !== "object") throw new Error("올바른 백업 파일이 아닙니다.");
+          let count = 0;
+          for (const [k, v] of Object.entries(incoming)) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === "number" && v >= 0) {
+              studyRecords[k] = Math.max(studyRecords[k] || 0, Math.floor(v));
+              count++;
+            }
+          }
+          if (data.settings && typeof data.settings === "object") {
+            const s = data.settings;
+            if (typeof s.postureLinePct === "number") postureLineY = clampLinePct(s.postureLinePct) / 100;
+            if (typeof s.postureEnabled === "boolean") postureEnabled = s.postureEnabled;
+            if (typeof s.autoResumeEnabled === "boolean") autoResumeEnabled = s.autoResumeEnabled;
+            if (typeof s.lockedZone === "boolean") lockedZone = s.lockedZone;
+            if (typeof s.videoHidden === "boolean") videoHidden = s.videoHidden;
+            if (s.awayPauseMin !== undefined) awayPauseMin = sanitizeAwayMin(s.awayPauseMin);
+            if (s.headBox && typeof s.headBox.x === "number") headBox = { ...s.headBox };
+            syncControlUi();
+            saveSettings();
+          }
+          saveRecords();
+          updateTodayLiveDisplay();
+          renderCalendar();
+          alert(`기록 복원 완료 (${count}일 반영됨)`);
+        } catch (err) {
+          alert("복원 실패: " + (err.message || err));
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    // =========================================
+    // Detection & Camera Runtime State
+    // =========================================
+    let wantRunning = false;
+    let streamActive = false;
+    let reconnecting = false;
+    let wasAway = false;
+
+    let stream = null;
+    let handLandmarker = null;
+    let faceDetector = null;
+    let modelLoading = false;
+    let modelReady = false;
+    let audioCtx = null;
+    let wakeLock = null;
+    let loopTimer = null;
+    let recoveryTimer = null;
+    let mutedSince = null;
+
+    let alertCount = 0;
+    let touchStartTime = null;
+    let touchCounted = false;
+    let slouchStartTime = null;
+    let slouchCounted = false;
+    let lastSlouchSeenMs = 0;
+    let lastBeepTime = 0;
+
+    let lastFaceSeen = 0;
+    let lastHeadTopPoint = null;
+    let lastTimestamp = 0;
+
+    function syncControlUi() {
+      const pct = Math.round(postureLineY * 100);
+      lineRange.value = String(pct);
+      lineVal.textContent = pct + "%";
+
+      postureToggleBtn.textContent = "허리감지: " + (postureEnabled ? "ON" : "OFF");
+      postureToggleBtn.classList.toggle("active", postureEnabled);
+      lineCard.classList.toggle("disabled-card", !postureEnabled);
+      lineTitle.textContent = postureEnabled
+        ? "허리 기준선 · 머리끝 기준 (드래그 가능)"
+        : "허리 기준선 (OFF)";
+
+      autoResumeBtn.textContent = "자동 복귀: " + (autoResumeEnabled ? "ON" : "OFF");
+      autoResumeBtn.classList.toggle("active", autoResumeEnabled);
+
+      lockZoneBtn.textContent = "머리영역 고정: " + (lockedZone ? "ON" : "OFF");
+      lockZoneBtn.classList.toggle("active", lockedZone);
+
+      hideVideoBtn.textContent = "화면 숨김: " + (videoHidden ? "ON" : "OFF");
+      hideVideoBtn.classList.toggle("active", videoHidden);
+      stage.classList.toggle("video-hidden", videoHidden);
+      stage.classList.toggle("compact", videoHidden);
+
+      awayToggleBtn.textContent = awayPauseMin > 0
+        ? `자리비움 일시정지: ${awayPauseMin}분`
+        : "자리비움 일시정지: OFF";
+      awayToggleBtn.classList.toggle("active", awayPauseMin > 0);
+    }
+
+    function setPostureLinePct(pct) {
+      const clamped = clampLinePct(pct);
+      postureLineY = clamped / 100;
+      lineRange.value = String(clamped);
+      lineVal.textContent = clamped + "%";
+      saveSettings();
+      if (!wantRunning) drawIdleLine();
+    }
+
+    function enterPowerSaveMode() {
+      dimOverlay.classList.add("show");
+    }
+    function exitPowerSaveMode() {
+      dimOverlay.classList.remove("show");
+      renderCalendar();
+    }
+
+    function showError(msg) {
+      errorBox.innerHTML = msg;
+      errorBox.classList.add("show");
+    }
+    function clearError() {
+      errorBox.classList.remove("show");
+      errorBox.innerHTML = "";
+    }
+    function setBadge(text, cls = "") {
+      statusBadge.textContent = text;
+      statusBadge.className = "badge " + cls;
+    }
+
+    // Audio
+    function initAudio() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    }
+
+    function unlockAudio() {
+      initAudio();
+      if (!audioCtx) return;
+      try {
+        const buf = audioCtx.createBuffer(1, 1, 22050);
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf;
+        src.connect(audioCtx.destination);
+        src.start(0);
+      } catch (_) {}
+    }
+
+    document.addEventListener("pointerdown", () => {
+      if (wantRunning && audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+    }, { passive: true });
+
+    function playShortBeep() {
+      initAudio();
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const peakGain = 0.9 * CONFIG.VOLUME;
+
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.setValueAtTime(780, now + 0.11);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(peakGain, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.24);
+    }
+
+    function resetViolationState() {
+      touchStartTime = null;
+      touchCounted = false;
+      slouchStartTime = null;
+      slouchCounted = false;
+      lastSlouchSeenMs = 0;
+    }
+
+    async function requestWakeLock() {
+      try {
+        if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+      } catch (_) {}
+    }
+    async function releaseWakeLock() {
+      try {
+        if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+      } catch (_) {}
+    }
+
+    // MediaPipe Models
+    async function loadModels() {
+      if (modelReady || modelLoading) return;
+      modelLoading = true;
+      statusText.textContent = "AI 모델 불러오는 중... (최초 1회)";
+      try {
+        const vision = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+        );
+        async function createWithFallback(creator, baseOpts) {
+          try {
+            return await creator(vision, {
+              ...baseOpts,
+              baseOptions: { ...baseOpts.baseOptions, delegate: "GPU" }
+            });
+          } catch (_) {
+            return await creator(vision, {
+              ...baseOpts,
+              baseOptions: { ...baseOpts.baseOptions, delegate: "CPU" }
+            });
+          }
+        }
+        handLandmarker = await createWithFallback(
+          (v, o) => HandLandmarker.createFromOptions(v, o),
+          {
+            baseOptions: {
+              modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+            },
+            runningMode: "VIDEO",
+            numHands: 2,
+            minHandDetectionConfidence: 0.45,
+            minHandPresenceConfidence: 0.45,
+            minTrackingConfidence: 0.45
+          }
+        );
+        faceDetector = await createWithFallback(
+          (v, o) => FaceDetector.createFromOptions(v, o),
+          {
+            baseOptions: {
+              modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite"
+            },
+            runningMode: "VIDEO",
+            minDetectionConfidence: 0.45
+          }
+        );
+        modelReady = true;
+        lastPresenceMs = Date.now();
+        unseenAddedByDay = {};
+        if (wantRunning && streamActive) statusText.textContent = "정상 감지 중 (3 FPS)";
+      } catch (err) {
+        showError("AI 모델 로딩 실패: 인터넷 연결을 확인한 뒤 다시 시도해 주세요.<br/><small>" + (err.message || err) + "</small>");
+      } finally {
+        modelLoading = false;
+      }
+    }
+
+    function cleanupStreamOnly() {
+      streamActive = false;
+      mutedSince = null;
+      lastTrackMs = null;
+      clearAwayState();
+      resetViolationState();
+      if (stream) {
+        stream.getTracks().forEach(t => {
+          t.onended = null;
+          t.onmute = null;
+          t.onunmute = null;
+          t.stop();
+        });
+        stream = null;
+      }
+      video.srcObject = null;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+
+    function isStreamHealthy() {
+      if (!stream) return false;
+      const track = stream.getVideoTracks()[0];
+      if (!track) return false;
+      if (track.readyState !== "live") return false;
+      if (track.muted) return false;
+      if (video.paused || video.ended) return false;
+      return true;
+    }
+
+    function enterWaitingForCamera(reasonText) {
+      if (!wantRunning) return;
+      streamActive = false;
+      wasAway = true;
+      lastTrackMs = null;
+      clearAwayState();
+      saveRecords();
+      resetViolationState();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      setBadge("카메라 대기 중", "warn");
+      alertBar.className = "alert-bar warn";
+      statusText.textContent = reasonText || "다른 앱 카메라 사용 중 · 끝나면 자동 복귀";
+      if (autoResumeEnabled) startRecoveryPolling();
+    }
+
+    function stopRecoveryPolling() {
+      if (recoveryTimer) { clearInterval(recoveryTimer); recoveryTimer = null; }
+    }
+
+    function startRecoveryPolling() {
+      if (recoveryTimer || !wantRunning || !autoResumeEnabled) return;
+      recoveryTimer = setInterval(() => {
+        if (!wantRunning || !autoResumeEnabled) { stopRecoveryPolling(); return; }
+        if (document.visibilityState !== "visible") return;
+        if (isStreamHealthy()) {
+          streamActive = true;
+          wasAway = false;
+          clearAwayState();
+          lastTrackMs = Date.now();
+          stopRecoveryPolling();
+          enterPowerSaveMode();
+          scheduleNextFrame();
+          return;
+        }
+        attemptAutoReconnect();
+      }, 2200);
+    }
+
+    async function acquireFrontCamera(isReconnect = false) {
+      if (!window.isSecureContext) {
+        showError("보안 연결(HTTPS 또는 localhost)이 아니면 카메라를 켤 수 없습니다.");
+        return { ok: false, fatal: true };
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showError("이 브라우저 환경에서는 카메라 접근이 차단되어 있습니다. Safari 또는 Chrome에서 직접 열어 주세요.");
+        return { ok: false, fatal: true };
+      }
+
+      cleanupStreamOnly();
+      if (isReconnect) await new Promise(r => setTimeout(r, 200));
+
+      let newStream = null;
+      let lastErr = null;
+      const tries = [
+        {
+          video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 10 } },
+          audio: false
+        },
+        { video: true, audio: false }
+      ];
+
+      for (const c of tries) {
+        try {
+          newStream = await navigator.mediaDevices.getUserMedia(c);
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (err && err.name === "NotAllowedError") break;
+        }
+      }
+
+      if (!newStream) {
+        const errName = lastErr ? lastErr.name : "";
+        const fatal = errName === "NotAllowedError" || errName === "NotFoundError";
+        if (!isReconnect || fatal) {
+          let reason = errName || "알 수 없는 오류";
+          if (errName === "NotAllowedError") reason = "카메라 권한이 거부되었습니다. 브라우저 설정에서 카메라를 허용해 주세요.";
+          else if (errName === "NotFoundError") reason = "연결된 카메라를 찾지 못했습니다.";
+          showError("카메라 시작 실패: " + reason);
+        }
+        return { ok: false, fatal };
+      }
+
+      stream = newStream;
+      const track = stream.getVideoTracks()[0];
+      if (track) {
+        track.onmute = () => {
+          if (!wantRunning) return;
+          mutedSince = Date.now();
+          enterWaitingForCamera("다른 앱이 카메라 사용 중 · 끝나면 자동 복귀");
+        };
+        track.onunmute = () => {
+          if (!wantRunning) return;
+          mutedSince = null;
+          if (video.paused) video.play().catch(() => {});
+          if (isStreamHealthy()) {
+            streamActive = true;
+            wasAway = false;
+            clearAwayState();
+            lastTrackMs = Date.now();
+            stopRecoveryPolling();
+            clearError();
+            setBadge("자동 복귀됨", "ok");
+            alertBar.className = "alert-bar";
+            statusText.textContent = "카메라 자동 복귀 완료 · 감지 중";
+            enterPowerSaveMode();
+            scheduleNextFrame();
+          } else if (autoResumeEnabled) {
+            attemptAutoReconnect();
+          }
+        };
+        track.onended = () => {
+          if (!wantRunning) return;
+          enterWaitingForCamera("카메라 연결 중단 · 자동 재연결 시도 중...");
+          if (autoResumeEnabled && document.visibilityState === "visible") {
+            setTimeout(() => attemptAutoReconnect(), 400);
+          }
+        };
+      }
+
+      video.srcObject = stream;
+      try { await video.play(); } catch (_) {}
+
+      streamActive = true;
+      clearAwayState();
+      lastTrackMs = Date.now();
+      mutedSince = null;
+      stageOverlay.classList.add("hidden");
+      clearError();
+      stopRecoveryPolling();
+      return { ok: true, fatal: false };
+    }
+
+    async function attemptAutoReconnect() {
+      if (!wantRunning || !autoResumeEnabled || reconnecting) return;
+      if (document.visibilityState !== "visible") return;
+
+      reconnecting = true;
+      try {
+        const track = stream && stream.getVideoTracks()[0];
+        if (track && track.readyState === "live" && !track.muted) {
+          try {
+            await video.play();
+            if (!video.paused) {
+              streamActive = true;
+              wasAway = false;
+              clearAwayState();
+              lastTrackMs = Date.now();
+              stopRecoveryPolling();
+              setBadge("감지 중", "ok");
+              alertBar.className = "alert-bar";
+              statusText.textContent = "자동 복귀 완료 · 정상 감지 중";
+              requestWakeLock();
+              enterPowerSaveMode();
+              scheduleNextFrame();
+              return;
+            }
+          } catch (_) {}
+        }
+
+        const res = await acquireFrontCamera(true);
+        if (res.ok) {
+          wasAway = false;
+          initAudio();
+          requestWakeLock();
+          setBadge("자동 복귀됨", "ok");
+          alertBar.className = "alert-bar";
+          statusText.textContent = "카메라 자동 복귀 완료 · 감지 중";
+          loadModels();
+          enterPowerSaveMode();
+          scheduleNextFrame();
+        } else if (res.fatal) {
+          stopDetection();
+        }
+      } finally {
+        reconnecting = false;
+      }
+    }
+
+    async function startDetection() {
+      clearError();
+      unlockAudio();
+      wantRunning = true;
+      wasAway = false;
+      toggleBtn.disabled = true;
+      statusText.textContent = "카메라 연결 중...";
+
+      const res = await acquireFrontCamera(false);
+      toggleBtn.disabled = false;
+
+      if (!res.ok) {
+        stopDetection();
+        return;
+      }
+
+      resetViolationState();
+      toggleBtn.textContent = "감지 정지";
+      toggleBtn.classList.add("running");
+      setBadge("실행 중", "ok");
+      requestWakeLock();
+      loadModels();
+      enterPowerSaveMode();
+      scheduleNextFrame();
+    }
+
+    function stopDetection() {
+      wantRunning = false;
+      wasAway = false;
+      saveRecords();
+      stopRecoveryPolling();
+      if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; }
+      cleanupStreamOnly();
+      exitPowerSaveMode();
+      stageOverlay.classList.remove("hidden");
+      toggleBtn.textContent = "감지 시작";
+      toggleBtn.classList.remove("running");
+      setBadge("대기 중");
+      statusText.textContent = "카메라 꺼짐";
+      alertBar.className = "alert-bar";
+      releaseWakeLock();
+      drawIdleLine();
+      renderCalendar();
+    }
+
+    function getExpandedHeadBox(raw) {
+      const scale = CONFIG.HEAD_MARGIN;
+      const cx = raw.x + raw.w / 2;
+      const cy = raw.y + raw.h / 2;
+      const w = Math.min(0.95, raw.w * 1.45 * scale);
+      const h = Math.min(0.95, raw.h * 1.65 * scale);
+      const x = Math.max(0, Math.min(1 - w, cx - w / 2));
+      const y = Math.max(0, Math.min(1 - h, cy - h * 0.62));
+      return { x, y, w, h };
+    }
+
+    function scheduleNextFrame() {
+      if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; }
+      if (!wantRunning || !streamActive) return;
+      loopTimer = setTimeout(processFrame, Math.round(1000 / CONFIG.FPS));
+    }
+
+    function drawHorizontalLine(vw, vh, slouching) {
+      if (!postureEnabled) return;
+      const ly = postureLineY * vh;
+      ctx.save();
+      ctx.lineWidth = slouching ? 4 : 2.5;
+      ctx.strokeStyle = slouching ? "#ef4444" : "#38bdf8";
+      ctx.setLineDash([8, 5]);
+      ctx.beginPath();
+      ctx.moveTo(0, ly);
+      ctx.lineTo(vw, ly);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = slouching ? "#ef4444" : "#38bdf8";
+      ctx.fillRect(vw / 2 - 22, ly - 4, 44, 8);
+      ctx.restore();
+    }
+
+    function drawIdleLine() {
+      const vw = canvas.width || 320;
+      const vh = canvas.height || 240;
+      canvas.width = vw;
+      canvas.height = vh;
+      ctx.clearRect(0, 0, vw, vh);
+      drawHorizontalLine(vw, vh, false);
+    }
+
+    function processFrame() {
+      if (!wantRunning || !streamActive) return;
+
+      if (!isStreamHealthy()) {
+        if (mutedSince && Date.now() - mutedSince < 800) {
+          scheduleNextFrame();
+          return;
+        }
+        enterWaitingForCamera("카메라 일시 중단 · 자동 복귀 대기 중");
+        return;
+      }
+
+      if (modelReady && video.readyState >= 2 && video.videoWidth > 0) {
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        if (canvas.width !== vw || canvas.height !== vh) {
+          canvas.width = vw;
+          canvas.height = vh;
+        }
+
+        let ts = Math.round(performance.now());
+        if (ts <= lastTimestamp) ts = lastTimestamp + 1;
+        lastTimestamp = ts;
+
+        const nowMs = Date.now();
+        let faceFound = false;
+
+        // Run face detector if dynamic head box, posture, OR away-pause is enabled
+        if (!lockedZone || postureEnabled || awayPauseMin > 0) {
+          const faceRes = faceDetector.detectForVideo(video, ts);
+          if (faceRes.detections && faceRes.detections.length > 0) {
+            const b = faceRes.detections[0].boundingBox;
+            const rawFace = {
+              x: b.originX / vw,
+              y: b.originY / vh,
+              w: b.width / vw,
+              h: b.height / vh
+            };
+            if (!lockedZone) headBox = getExpandedHeadBox(rawFace);
+            lastHeadTopPoint = {
+              x: rawFace.x + rawFace.w * 0.5,
+              y: Math.max(0.01, rawFace.y - rawFace.h * CONFIG.CROWN_OFFSET_RATIO)
+            };
+            lastFaceSeen = nowMs;
+            faceFound = true;
+          }
+        }
+
+        const handRes = handLandmarker.detectForVideo(video, ts);
+        const hands = handRes.landmarks || [];
+
+        // Away presence check: present if either face OR any hand is visible
+        const personPresent = faceFound || hands.length > 0;
+        if (personPresent) {
+          lastPresenceMs = nowMs;
+          unseenAddedByDay = {};
+          if (isAwayPaused) {
+            isAwayPaused = false;
+            lastTrackMs = nowMs;
+            updateTodayLiveDisplay();
+          }
+        } else if (awayPauseMin > 0 && !isAwayPaused) {
+          const awayLimitMs = awayPauseMin * 60 * 1000;
+          if (nowMs - lastPresenceMs >= awayLimitMs) {
+            triggerAwayPause();
+          }
+        }
+
+        // If currently paused due to away, skip head/posture alerts and show away status
+        if (isAwayPaused) {
+          setBadge("자리 비움", "away");
+          alertBar.className = "alert-bar away";
+          statusText.textContent = "자리 비움 · 측정 일시정지 (복귀 시 자동 재개)";
+          ctx.clearRect(0, 0, vw, vh);
+          if (!videoHidden && !dimOverlay.classList.contains("show") && postureEnabled) {
+            drawHorizontalLine(vw, vh, false);
+          }
+          scheduleNextFrame();
+          return;
+        }
+
+        let touching = false;
+        for (const lmList of hands) {
+          for (const pt of lmList) {
+            if (
+              pt.x >= headBox.x && pt.x <= headBox.x + headBox.w &&
+              pt.y >= headBox.y && pt.y <= headBox.y + headBox.h
+            ) {
+              touching = true;
+              break;
+            }
+          }
+          if (touching) break;
+        }
+
+        let slouching = false;
+        if (postureEnabled) {
+          if (faceFound && lastHeadTopPoint) {
+            if (lastHeadTopPoint.y > postureLineY) {
+              slouching = true;
+              lastSlouchSeenMs = nowMs;
+            }
+          } else if (slouchStartTime && nowMs - lastSlouchSeenMs < 1500) {
+            slouching = true;
+          }
+        }
+
+        if (touching) {
+          if (!touchStartTime) { touchStartTime = nowMs; touchCounted = false; }
+        } else {
+          touchStartTime = null; touchCounted = false;
+        }
+
+        if (slouching) {
+          if (!slouchStartTime) { slouchStartTime = nowMs; slouchCounted = false; }
+        } else {
+          slouchStartTime = null; slouchCounted = false;
+        }
+
+        const touchElapsed = touchStartTime ? (nowMs - touchStartTime) : 0;
+        const slouchElapsed = slouchStartTime ? (nowMs - slouchStartTime) : 0;
+        const maxElapsed = Math.max(touchElapsed, slouchElapsed);
+
+        if (touchElapsed >= CONFIG.GRACE_MS && !touchCounted) {
+          touchCounted = true;
+          alertCount++;
+          touchCountEl.textContent = String(alertCount);
+        }
+        if (slouchElapsed >= CONFIG.GRACE_MS && !slouchCounted) {
+          slouchCounted = true;
+          alertCount++;
+          touchCountEl.textContent = String(alertCount);
+        }
+
+        const activeReasons = [];
+        if (touching) activeReasons.push("머리 만짐");
+        if (slouching) activeReasons.push("허리 구부림");
+        const reasonStr = activeReasons.join(" + ");
+
+        if (maxElapsed >= CONFIG.GRACE_MS) {
+          const sec = (maxElapsed / 1000).toFixed(1);
+          setBadge(reasonStr + "!", "danger");
+          alertBar.className = "alert-bar danger";
+          statusText.textContent = reasonStr + " 감지 (" + sec + "초)";
+          if (nowMs - lastBeepTime >= CONFIG.COOLDOWN_MS) {
+            playShortBeep();
+            lastBeepTime = nowMs;
+          }
+        } else if (touching || slouching) {
+          const sec = (maxElapsed / 1000).toFixed(1);
+          setBadge("유예 " + sec + "초", "warn");
+          alertBar.className = "alert-bar warn";
+          statusText.textContent = reasonStr + " 유예 중 (" + sec + " / 2.0초)";
+        } else {
+          setBadge(lockedZone ? "고정 감지 중" : "정상", "ok");
+          alertBar.className = "alert-bar";
+          if (!personPresent && awayPauseMin > 0 && nowMs - lastPresenceMs >= 10000) {
+            const remainSec = Math.max(0, Math.ceil((awayPauseMin * 60 * 1000 - (nowMs - lastPresenceMs)) / 1000));
+            statusText.textContent = `미감지 중 · ${remainSec}초 후 자리비움 정지`;
+          } else {
+            statusText.textContent = lockedZone
+              ? (postureEnabled ? "머리영역 고정 + 허리감지 중" : "머리영역 고정 감지 중")
+              : (faceFound || nowMs - lastFaceSeen < 20000 ? "정상 감지 중 (3 FPS)" : "얼굴 대기 중");
+          }
+        }
+
+        ctx.clearRect(0, 0, vw, vh);
+        if (!videoHidden && !dimOverlay.classList.contains("show")) {
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = touching ? "#ef4444" : (lockedZone ? "#60a5fa" : "#22c55e");
+          ctx.setLineDash(lockedZone || !faceFound ? [6, 4] : []);
+          ctx.strokeRect(headBox.x * vw, headBox.y * vh, headBox.w * vw, headBox.h * vh);
+          ctx.setLineDash([]);
+
+          if (postureEnabled) {
+            drawHorizontalLine(vw, vh, slouching);
+            if (faceFound && lastHeadTopPoint) {
+              const hx = lastHeadTopPoint.x * vw;
+              const hy = lastHeadTopPoint.y * vh;
+              const markerColor = slouching ? "#ef4444" : "#38bdf8";
+
+              ctx.save();
+              ctx.lineWidth = 3;
+              ctx.strokeStyle = markerColor;
+              ctx.beginPath();
+              ctx.moveTo(hx - 18, hy);
+              ctx.lineTo(hx + 18, hy);
+              ctx.stroke();
+
+              ctx.beginPath();
+              ctx.arc(hx, hy, 5.5, 0, Math.PI * 2);
+              ctx.fillStyle = markerColor;
+              ctx.fill();
+              ctx.lineWidth = 2;
+              ctx.strokeStyle = "#ffffff";
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+
+          ctx.fillStyle = touching ? "#f87171" : "#facc15";
+          for (const lmList of hands) {
+            for (let i = 0; i < lmList.length; i += 4) {
+              const pt = lmList[i];
+              ctx.beginPath();
+              ctx.arc(pt.x * vw, pt.y * vh, 4, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+      }
+
+      scheduleNextFrame();
+    }
+
+    // Canvas drag (line / locked box)
+    let dragMode = null;
+
+    canvas.addEventListener("pointerdown", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const normY = (e.clientY - rect.top) / rect.height;
+      const distToLinePx = Math.abs((normY - postureLineY) * rect.height);
+
+      if (postureEnabled && (!lockedZone || distToLinePx <= 30)) {
+        dragMode = "line";
+        setPostureLinePct(normY * 100);
+      } else if (lockedZone) {
+        dragMode = "box";
+        const normX = 1 - (e.clientX - rect.left) / rect.width;
+        headBox.x = Math.max(0, Math.min(1 - headBox.w, normX - headBox.w / 2));
+        headBox.y = Math.max(0, Math.min(1 - headBox.h, normY - headBox.h / 2));
+        saveSettings();
+      }
+      if (dragMode) {
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (!dragMode) return;
+      const rect = canvas.getBoundingClientRect();
+      const normY = (e.clientY - rect.top) / rect.height;
+      if (dragMode === "line" && postureEnabled) {
+        setPostureLinePct(normY * 100);
+      } else if (dragMode === "box" && lockedZone) {
+        const normX = 1 - (e.clientX - rect.left) / rect.width;
+        headBox.x = Math.max(0, Math.min(1 - headBox.w, normX - headBox.w / 2));
+        headBox.y = Math.max(0, Math.min(1 - headBox.h, normY - headBox.h / 2));
+      }
+    });
+
+    function endDrag(e) {
+      if (!dragMode) return;
+      if (dragMode === "box") saveSettings();
+      dragMode = null;
+      try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+    }
+    canvas.addEventListener("pointerup", endDrag);
+    canvas.addEventListener("pointercancel", endDrag);
+
+    lineRange.addEventListener("input", () => setPostureLinePct(parseInt(lineRange.value, 10)));
+    lineUpBtn.addEventListener("click", () => setPostureLinePct(Math.round(postureLineY * 100) - 3));
+    lineDownBtn.addEventListener("click", () => setPostureLinePct(Math.round(postureLineY * 100) + 3));
+
+    toggleBtn.addEventListener("click", () => {
+      if (wantRunning) stopDetection();
+      else startDetection();
+    });
+
+    postureToggleBtn.addEventListener("click", () => {
+      postureEnabled = !postureEnabled;
+      if (!postureEnabled) { slouchStartTime = null; slouchCounted = false; }
+      syncControlUi();
+      saveSettings();
+      if (!wantRunning) drawIdleLine();
+    });
+
+    autoResumeBtn.addEventListener("click", () => {
+      autoResumeEnabled = !autoResumeEnabled;
+      syncControlUi();
+      saveSettings();
+      if (autoResumeEnabled && wantRunning && !isStreamHealthy()) {
+        attemptAutoReconnect();
+        startRecoveryPolling();
+      } else if (!autoResumeEnabled) {
+        stopRecoveryPolling();
+      }
+    });
+
+    lockZoneBtn.addEventListener("click", () => {
+      lockedZone = !lockedZone;
+      syncControlUi();
+      saveSettings();
+    });
+
+    hideVideoBtn.addEventListener("click", () => {
+      videoHidden = !videoHidden;
+      syncControlUi();
+      saveSettings();
+      if (videoHidden) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    });
+
+    awayToggleBtn.addEventListener("click", () => {
+      const idx = AWAY_OPTIONS_MIN.indexOf(awayPauseMin);
+      awayPauseMin = AWAY_OPTIONS_MIN[(idx + 1) % AWAY_OPTIONS_MIN.length];
+      if (awayPauseMin === 0 && isAwayPaused) {
+        clearAwayState();
+        if (wantRunning && streamActive) lastTrackMs = Date.now();
+      } else {
+        lastPresenceMs = Date.now();
+        unseenAddedByDay = {};
+      }
+      syncControlUi();
+      saveSettings();
+    });
+
+    dimBtn.addEventListener("click", () => enterPowerSaveMode());
+    dimOverlay.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      exitPowerSaveMode();
+    });
+
+    // App return & persistence
+    function handleAppReturn() {
+      if (!wantRunning) return;
+      requestWakeLock();
+      initAudio();
+      if (wasAway) {
+        wasAway = false;
+        enterPowerSaveMode();
+      }
+      if (autoResumeEnabled && !isStreamHealthy()) {
+        setTimeout(() => attemptAutoReconnect(), 300);
+        startRecoveryPolling();
+      }
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        handleAppReturn();
+      } else {
+        if (wantRunning) wasAway = true;
+        saveSettings();
+        saveRecords();
+      }
+    });
+    window.addEventListener("blur", () => {
+      if (wantRunning) wasAway = true;
+    });
+    window.addEventListener("focus", handleAppReturn);
+    window.addEventListener("pageshow", handleAppReturn);
+    window.addEventListener("pagehide", () => { saveSettings(); saveRecords(); });
+    window.addEventListener("beforeunload", () => { saveSettings(); saveRecords(); });
+
+    // Initialize UI
+    syncControlUi();
+    drawIdleLine();
+    updateTodayLiveDisplay();
+    renderCalendar();
+  </script>
+</body>
+</html>
