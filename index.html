@@ -2,7 +2,12 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="공부감지" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0b0c0f" />
   <title>공부 집중 감지기</title>
   <style>
     :root {
@@ -822,6 +827,16 @@
       touch-action: manipulation;
     }
     .dim-overlay.show { display: block; }
+    /* Invisible 7 o'clock (bottom-left) ~5cm x 5cm stop-and-return zone */
+    .dim-stop-zone {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      width: min(250px, 46vw);
+      height: min(250px, 38vh);
+      background: transparent;
+      touch-action: manipulation;
+    }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -947,7 +962,9 @@
     </section>
   </div>
 
-  <div id="dimOverlay" class="dim-overlay" aria-label="절전모드"></div>
+  <div id="dimOverlay" class="dim-overlay" aria-label="절전모드">
+    <div id="dimStopZone" class="dim-stop-zone" aria-label="감지 중지 후 메인 화면"></div>
+  </div>
 
   <script type="module">
     import { FilesetResolver, HandLandmarker, FaceDetector } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
@@ -1114,6 +1131,7 @@
     const hideVideoBtn = document.getElementById("hideVideoBtn");
     const dimBtn = document.getElementById("dimBtn");
     const dimOverlay = document.getElementById("dimOverlay");
+    const dimStopZone = document.getElementById("dimStopZone");
 
     const lineCard = document.getElementById("lineCard");
     const lineTitle = document.getElementById("lineTitle");
@@ -2447,6 +2465,8 @@
 
     // Backup & Restore JSON
     exportBtn.addEventListener("click", () => {
+      suppressNextAutoStart = true;
+      setTimeout(() => { suppressNextAutoStart = false; }, 5000);
       saveRecords();
       saveSubjectRecords();
       saveSettings();
@@ -2475,8 +2495,13 @@
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
 
-    importBtn.addEventListener("click", () => importInput.click());
+    importBtn.addEventListener("click", () => {
+      suppressNextAutoStart = true;
+      importInput.click();
+    });
+    importInput.addEventListener("cancel", () => { suppressNextAutoStart = false; });
     importInput.addEventListener("change", (e) => {
+      suppressNextAutoStart = false;
       const file = e.target.files && e.target.files[0];
       e.target.value = "";
       if (!file) return;
@@ -2544,22 +2569,55 @@
     });
 
     // =========================================
-    // Fullscreen Helpers
+    // Standalone (Home Screen App) & Fullscreen Helpers
     // =========================================
+    let pendingFullscreenOnReturn = false;
+
+    function isStandaloneApp() {
+      try {
+        return window.navigator.standalone === true ||
+          window.matchMedia("(display-mode: standalone)").matches ||
+          window.matchMedia("(display-mode: fullscreen)").matches;
+      } catch (_) {
+        return window.navigator.standalone === true;
+      }
+    }
+
+    function supportsFullscreen() {
+      if (isStandaloneApp()) return false; // 홈 화면 앱은 자체 전체화면
+      const el = document.documentElement;
+      const canStd = !!(el.requestFullscreen && document.fullscreenEnabled !== false);
+      const canWebkit = !!(el.webkitRequestFullscreen && document.webkitFullscreenEnabled !== false);
+      return canStd || canWebkit;
+    }
+
+    function isFullscreenActive() {
+      return !!(document.fullscreenElement || document.webkitFullscreenElement);
+    }
+
     function enterFullscreenSafe() {
       try {
         const el = document.documentElement;
-        if (!document.fullscreenElement && !document.webkitFullscreenElement) {
-          if (el.requestFullscreen) {
-            el.requestFullscreen().catch(() => {});
-          } else if (el.webkitRequestFullscreen) {
-            el.webkitRequestFullscreen();
+        if (isFullscreenActive()) {
+          pendingFullscreenOnReturn = false;
+          return true;
+        }
+        if (el.requestFullscreen) {
+          const p = el.requestFullscreen();
+          if (p && typeof p.then === "function") {
+            p.then(() => { pendingFullscreenOnReturn = false; }).catch(() => {});
           }
+          return true;
+        } else if (el.webkitRequestFullscreen) {
+          el.webkitRequestFullscreen();
+          return true;
         }
       } catch (_) {}
+      return false;
     }
 
     function exitFullscreenSafe() {
+      pendingFullscreenOnReturn = false;
       try {
         if (document.fullscreenElement && document.exitFullscreen) {
           document.exitFullscreen().catch(() => {});
@@ -2569,13 +2627,23 @@
       } catch (_) {}
     }
 
+    document.addEventListener("fullscreenchange", () => {
+      if (isFullscreenActive()) pendingFullscreenOnReturn = false;
+    });
+    document.addEventListener("webkitfullscreenchange", () => {
+      if (isFullscreenActive()) pendingFullscreenOnReturn = false;
+    });
+
     // =========================================
     // Detection & Camera Runtime State
     // =========================================
     let wantRunning = false;
+    let startingDetection = false;
     let streamActive = false;
     let reconnecting = false;
     let wasAway = false;
+    let leftWhileStopped = false;
+    let suppressNextAutoStart = false;
 
     let stream = null;
     let handLandmarker = null;
@@ -2671,11 +2739,15 @@
       } catch (_) {}
     }
 
-    document.addEventListener("pointerdown", () => {
-      if (wantRunning && audioCtx && audioCtx.state === "suspended") {
-        audioCtx.resume().catch(() => {});
+    function resumeAudioOnTouch() {
+      if (wantRunning) {
+        if (!audioCtx || audioCtx.state === "suspended") {
+          unlockAudio();
+        }
       }
-    }, { passive: true });
+    }
+    document.addEventListener("pointerdown", resumeAudioOnTouch, { passive: true });
+    document.addEventListener("touchstart", resumeAudioOnTouch, { passive: true });
 
     function playShortBeep() {
       initAudio();
@@ -2988,7 +3060,10 @@
       }
     }
 
-    async function startDetection() {
+    async function startDetection(opts = {}) {
+      if (startingDetection || wantRunning) return;
+      startingDetection = true;
+      leftWhileStopped = false;
       clearError();
       unlockAudio();
       enterFullscreenSafe(); // Request fullscreen on detection start
@@ -2999,27 +3074,35 @@
       toggleBtn.disabled = true;
       statusText.textContent = "카메라 연결 중...";
 
-      const res = await acquireFrontCamera(false);
-      toggleBtn.disabled = false;
+      try {
+        const res = await acquireFrontCamera(false);
+        toggleBtn.disabled = false;
 
-      if (!res.ok) {
-        stopDetection();
-        return;
+        if (!res.ok) {
+          stopDetection();
+          return;
+        }
+
+        resetViolationState();
+        beginStudySession(Date.now());
+        toggleBtn.textContent = "감지 정지";
+        toggleBtn.classList.add("running");
+        requestWakeLock();
+        loadModels();
+        enterPowerSaveMode();
+        if (!isFullscreenActive() && supportsFullscreen()) {
+          pendingFullscreenOnReturn = true;
+        }
+        scheduleNextFrame();
+      } finally {
+        startingDetection = false;
       }
-
-      resetViolationState();
-      beginStudySession(Date.now());
-      toggleBtn.textContent = "감지 정지";
-      toggleBtn.classList.add("running");
-      requestWakeLock();
-      loadModels();
-      enterPowerSaveMode();
-      scheduleNextFrame();
     }
 
     function stopDetection() {
       wantRunning = false;
       wasAway = false;
+      leftWhileStopped = false;
       hiddenStartMs = null;
       splitCamWaitStartMs = null;
       closeActiveSession(Date.now());
@@ -3366,17 +3449,53 @@
       if (videoHidden) ctx.clearRect(0, 0, canvas.width, canvas.height);
     });
 
-    dimBtn.addEventListener("click", () => enterPowerSaveMode());
+    dimBtn.addEventListener("click", () => {
+      enterFullscreenSafe();
+      enterPowerSaveMode();
+    });
+    dimStopZone.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      pendingFullscreenOnReturn = false;
+      if (wantRunning) {
+        stopDetection();
+      } else {
+        exitPowerSaveMode();
+      }
+      try { window.scrollTo(0, 0); } catch (_) {}
+    });
+
     dimOverlay.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
+      // 탭 전환 복귀 직후 브라우저 보안상 자동 전체화면이 막혔을 때: 첫 터치 1번으로 전체화면 즉시 복구 (절전모드 유지)
+      if (wantRunning && pendingFullscreenOnReturn && !isFullscreenActive() && supportsFullscreen()) {
+        pendingFullscreenOnReturn = false;
+        enterFullscreenSafe();
+        return;
+      }
+      pendingFullscreenOnReturn = false;
       exitPowerSaveMode();
     });
 
-    // App / Tab Return & Method 2 Auto-Credit (within 15 min)
+    // App / Tab Return & Method 2 Auto-Credit (within 1 hour)
     function handleAppReturn() {
       checkQuoteRotation();
-      if (!wantRunning) return;
+
+      // 홈 화면 앱(Standalone): 감지 정지 후 다른 앱을 보다 다시 홈 화면 아이콘/앱으로 돌아오면 즉시 감지+절전+전체화면 시작
+      if (!wantRunning) {
+        if (suppressNextAutoStart) {
+          suppressNextAutoStart = false;
+          leftWhileStopped = false;
+          return;
+        }
+        if (isStandaloneApp() && leftWhileStopped && document.visibilityState === "visible") {
+          leftWhileStopped = false;
+          startDetection({ auto: true });
+        }
+        return;
+      }
+
       requestWakeLock();
       initAudio();
 
@@ -3411,6 +3530,10 @@
       if (wasAway) {
         wasAway = false;
         enterPowerSaveMode();
+        enterFullscreenSafe();
+        if (!isFullscreenActive() && supportsFullscreen()) {
+          pendingFullscreenOnReturn = true;
+        }
       }
       if (autoResumeEnabled && !isStreamHealthy()) {
         setTimeout(() => attemptAutoReconnect(), 300);
@@ -3428,10 +3551,13 @@
           if (!isAwayPaused && hiddenStartMs === null) {
             hiddenStartMs = Date.now();
           }
+        } else if (isStandaloneApp() && !suppressNextAutoStart) {
+          leftWhileStopped = true;
         }
         saveSettings();
         saveRecords();
         saveSubjectRecords();
+        saveTimelineRecords();
       }
     });
     window.addEventListener("blur", () => {
@@ -3441,8 +3567,21 @@
     });
     window.addEventListener("focus", handleAppReturn);
     window.addEventListener("pageshow", handleAppReturn);
-    window.addEventListener("pagehide", () => { saveSettings(); saveRecords(); saveSubjectRecords(); });
-    window.addEventListener("beforeunload", () => { saveSettings(); saveRecords(); saveSubjectRecords(); });
+    window.addEventListener("pagehide", () => {
+      if (!wantRunning && isStandaloneApp() && !suppressNextAutoStart) {
+        leftWhileStopped = true;
+      }
+      saveSettings();
+      saveRecords();
+      saveSubjectRecords();
+      saveTimelineRecords();
+    });
+    window.addEventListener("beforeunload", () => {
+      saveSettings();
+      saveRecords();
+      saveSubjectRecords();
+      saveTimelineRecords();
+    });
 
     // Initialize UI
     syncControlUi();
@@ -3450,6 +3589,15 @@
     drawIdleLine();
     updateTodayLiveDisplay();
     renderCalendar();
+
+    // 홈 화면 아이콘으로 새로 켰을 때(Standalone Cold Launch) 자동으로 감지 시작 + 절전모드 + 전체화면
+    if (isStandaloneApp()) {
+      setTimeout(() => {
+        if (!wantRunning && !startingDetection && document.visibilityState === "visible") {
+          startDetection({ auto: true });
+        }
+      }, 250);
+    }
   </script>
 </body>
 </html>
