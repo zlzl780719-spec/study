@@ -50,9 +50,145 @@
       display: flex;
       flex-direction: column;
       gap: 10px;
+      transition: max-width 0.2s ease;
+    }
+    .top-col {
+      width: 100%;
+      max-width: 460px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    @media (min-width: 720px) {
+      .app.daily-wide {
+        max-width: 780px;
+      }
+      .cal-split.show-timeline {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 285px;
+        gap: 10px;
+        align-items: stretch;
+      }
+    }
+    .cal-split {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .timeline-box {
+      background: var(--cal-card);
+      border: 1px solid #1e2026;
+      border-radius: 16px;
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 220px;
+    }
+    .tl-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #1f222a;
+    }
+    .tl-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: #f3f4f6;
+    }
+    .tl-sub {
+      font-size: 11px;
+      color: #8b92a0;
+      font-variant-numeric: tabular-nums;
+    }
+    .tl-summary {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .tl-sum-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 7px;
+      border-radius: 6px;
+      background: #171920;
+      border: 1px solid #242834;
+      color: #cbd5e1;
+      font-variant-numeric: tabular-nums;
+    }
+    .tl-sum-pill.study { color: #ff9c52; border-color: rgba(255,115,21,0.3); }
+    .tl-sum-pill.rest { color: #7dd3fc; border-color: rgba(56,189,248,0.28); }
+    .tl-sum-pill.away { color: #cbd5e1; border-color: rgba(148,163,184,0.28); }
+    .tl-list {
+      flex: 1;
+      max-height: 360px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-right: 2px;
+    }
+    .tl-empty {
+      margin: auto;
+      text-align: center;
+      color: #6b7280;
+      font-size: 12.5px;
+      line-height: 1.5;
+      padding: 24px 8px;
+    }
+    .tl-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: #16181f;
+      border: 1px solid #232631;
+      border-left: 3px solid #ff7315;
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .tl-item.type-study { border-left-color: #ff7315; }
+    .tl-item.type-rest  { border-left-color: #38bdf8; }
+    .tl-item.type-away  { border-left-color: #94a3b8; }
+    .tl-item.is-live {
+      background: rgba(255, 115, 21, 0.1);
+      border-color: rgba(255, 115, 21, 0.35);
+      border-left-color: #ff7315;
+    }
+    .tl-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .tl-badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 5px;
+      white-space: nowrap;
+    }
+    .tl-badge.type-study { background: rgba(255,115,21,0.18); color: #ff9c52; }
+    .tl-badge.type-rest  { background: rgba(56,189,248,0.16); color: #7dd3fc; }
+    .tl-badge.type-away  { background: rgba(148,163,184,0.18); color: #cbd5e1; }
+    .tl-range {
+      color: #e5e7eb;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .tl-dur {
+      color: #9ca3af;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
     }
 
-    /* Top Quote Banner (replaces title & status badge) */
+    /* Top Quote Banner */
     .quote-banner {
       background: linear-gradient(135deg, #141720 0%, #111318 100%);
       border: 1px solid #242834;
@@ -123,25 +259,6 @@
       z-index: 3;
     }
     .stage-overlay.hidden { display: none; }
-
-    /* Floating Gemini tab-switch helper button (keeps study time on return) */
-    .gemini-pill {
-      position: absolute;
-      top: 8px;
-      right: 8px;
-      z-index: 6;
-      padding: 5px 9px;
-      border-radius: 999px;
-      border: 1px solid rgba(147, 197, 253, 0.35);
-      background: rgba(15, 23, 42, 0.72);
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
-      color: #bfdbfe;
-      font-size: 11.5px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .gemini-pill:active { opacity: 0.75; }
 
     .alert-bar {
       display: flex;
@@ -270,7 +387,7 @@
     .error-box.show { display: block; }
 
     /* =========================================
-       4 Subject Hold-to-Pop Buttons (1 row x 4 cols)
+       4 Subject Hold-to-Pop Buttons (Filled -> Popped Crater Mark)
        ========================================= */
     .subject-grid {
       display: grid;
@@ -280,111 +397,115 @@
     .subj-btn {
       position: relative;
       overflow: hidden;
-      padding: 13px 4px;
+      height: 50px;
+      padding: 0 4px;
       border-radius: 12px;
-      border: 1.5px solid var(--s-border);
-      background: var(--s-bg);
-      color: var(--s-text);
-      font-size: 14.5px;
+      /* Filled & tactile before popping */
+      border: 1.5px solid var(--s-glow);
+      background: linear-gradient(180deg, var(--s-glow) 0%, var(--s-color) 100%);
+      color: var(--s-filled-text);
+      font-size: 15px;
       font-weight: 800;
       letter-spacing: -0.2px;
+      box-shadow: 0 3px 0 rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 4px;
       user-select: none;
       -webkit-user-select: none;
       -webkit-touch-callout: none;
       touch-action: manipulation;
-      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s, border-color 0.18s;
+      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s, background 0.18s, border-color 0.18s;
     }
     .subj-btn:active { opacity: 1; }
 
     .subj-btn[data-subj="fm"] {
       --s-color: var(--subj-fm);
       --s-glow: var(--subj-fm-glow);
-      --s-bg: rgba(37, 99, 235, 0.16);
-      --s-border: rgba(59, 130, 246, 0.55);
-      --s-text: #93c5fd;
-      --s-done-text: #ffffff;
+      --s-filled-text: #ffffff;
     }
     .subj-btn[data-subj="ca"] {
       --s-color: var(--subj-ca);
       --s-glow: var(--subj-ca-glow);
-      --s-bg: rgba(56, 189, 248, 0.15);
-      --s-border: rgba(56, 189, 248, 0.55);
-      --s-text: #7dd3fc;
-      --s-done-text: #082f49;
+      --s-filled-text: #082f49;
     }
     .subj-btn[data-subj="ta"] {
       --s-color: var(--subj-ta);
       --s-glow: var(--subj-ta-glow);
-      --s-bg: rgba(250, 204, 21, 0.14);
-      --s-border: rgba(250, 204, 21, 0.55);
-      --s-text: #fde047;
-      --s-done-text: #1c1917;
+      --s-filled-text: #1c1917;
     }
     .subj-btn[data-subj="tl"] {
       --s-color: var(--subj-tl);
       --s-glow: var(--subj-tl-glow);
-      --s-bg: rgba(132, 204, 22, 0.15);
-      --s-border: rgba(132, 204, 22, 0.55);
-      --s-text: #bef264;
-      --s-done-text: #142603;
+      --s-filled-text: #142603;
     }
 
     .subj-fill {
       position: absolute;
       inset: 0;
-      background: var(--s-color);
+      background: rgba(0, 0, 0, 0.42);
       transform: scaleX(0);
       transform-origin: left center;
-      opacity: 0.78;
       pointer-events: none;
-      z-index: 0;
+      z-index: 2;
     }
     .subj-label {
       position: relative;
-      z-index: 1;
+      z-index: 3;
       pointer-events: none;
+      transition: opacity 0.15s;
     }
-    .subj-check {
-      position: relative;
-      z-index: 1;
-      font-size: 12px;
+    .subj-mark {
+      position: absolute;
+      inset: 0;
       display: none;
+      align-items: center;
+      justify-content: center;
       pointer-events: none;
+      z-index: 1;
     }
+    .subj-mark svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Popped state: button vanished, leaving only indented crater / burst mark */
     .subj-btn.popped {
-      background: var(--s-color);
-      border-color: var(--s-glow);
-      color: var(--s-done-text);
-      box-shadow: 0 0 14px color-mix(in srgb, var(--s-color) 45%, transparent);
+      background: #0d0f13;
+      border: 1px dashed rgba(255, 255, 255, 0.08);
+      box-shadow: inset 0 3px 9px rgba(0, 0, 0, 0.85), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+      color: transparent;
     }
-    .subj-btn.popped .subj-check { display: inline; }
+    .subj-btn.popped .subj-label {
+      opacity: 0;
+    }
+    .subj-btn.popped .subj-mark {
+      display: flex;
+    }
     .subj-btn.popped .subj-fill {
-      background: rgba(11, 12, 15, 0.55);
+      background: color-mix(in srgb, var(--s-color) 75%, transparent);
     }
 
     .subj-btn.holding {
-      animation: holdShake 0.085s infinite;
+      animation: holdShake 0.08s infinite;
       box-shadow: 0 0 16px color-mix(in srgb, var(--s-color) 65%, transparent);
     }
     @keyframes holdShake {
-      0%   { transform: translate(0, 0) scale(0.95); }
-      25%  { transform: translate(-1.8px, 1px) scale(0.94); }
-      50%  { transform: translate(1.8px, -1px) scale(0.95); }
-      75%  { transform: translate(-1.2px, -1px) scale(0.94); }
-      100% { transform: translate(1.2px, 1px) scale(0.95); }
+      0%   { transform: translate(0, 0) scale(0.94); }
+      25%  { transform: translate(-2px, 1px) scale(0.93); }
+      50%  { transform: translate(2px, -1px) scale(0.94); }
+      75%  { transform: translate(-1.4px, -1px) scale(0.93); }
+      100% { transform: translate(1.4px, 1px) scale(0.94); }
     }
 
     .subj-btn.pop-burst {
-      animation: popRecoil 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+      animation: popRecoil 0.38s cubic-bezier(0.22, 1, 0.36, 1);
     }
     @keyframes popRecoil {
-      0%   { transform: scale(0.82); }
-      35%  { transform: scale(1.18); filter: brightness(1.45); }
-      68%  { transform: scale(0.96); filter: brightness(1.05); }
+      0%   { transform: scale(0.84); }
+      35%  { transform: scale(1.12); filter: brightness(1.35); }
+      70%  { transform: scale(0.96); }
       100% { transform: scale(1); filter: brightness(1); }
     }
 
@@ -499,14 +620,8 @@
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
-    .stag-day {
-      font-size: 9px;
-      padding: 1px 2.5px;
-    }
-    .stag-agg {
-      font-size: 9.5px;
-      padding: 1.5px 3.5px;
-    }
+    .stag-day { font-size: 9px; padding: 1px 2.5px; }
+    .stag-agg { font-size: 9.5px; padding: 1.5px 3.5px; }
     .stag-fm { background: var(--subj-fm); color: #ffffff; }
     .stag-ca { background: var(--subj-ca); color: #082f49; }
     .stag-ta { background: var(--subj-ta); color: #1c1917; }
@@ -713,8 +828,9 @@
 <body>
   <canvas id="fxCanvas"></canvas>
 
-  <div class="app">
-    <!-- Top Study & Effort Quote Banner (rotates every 1~2 hours without repeating) -->
+  <div id="appRoot" class="app daily-wide">
+    <div class="top-col">
+    <!-- Top Study & Effort Quote Banner -->
     <div id="quoteBanner" class="quote-banner">
       <div id="quoteText" class="quote-text"></div>
       <div id="quoteAuthor" class="quote-author"></div>
@@ -725,7 +841,6 @@
     <div id="stage" class="stage">
       <video id="video" playsinline webkit-playsinline muted autoplay></video>
       <canvas id="canvas"></canvas>
-      <button id="geminiOpenBtn" class="gemini-pill" type="button" title="제미나이 웹 열기 (돌아올 때까지 시간 유지)">제미나이 ↗</button>
       <div id="stageOverlay" class="stage-overlay">
         <b>감지 시작</b>을 누르면 전면 카메라가 켜집니다.<br/>
         파란 가로선을 <b>머리끝(정수리) 바로 아래</b>로 드래그해 맞추세요.
@@ -766,24 +881,26 @@
       <button class="subj-btn" data-subj="fm" type="button">
         <span class="subj-fill"></span>
         <span class="subj-label">재무</span>
-        <span class="subj-check">✓</span>
+        <span class="subj-mark"></span>
       </button>
       <button class="subj-btn" data-subj="ca" type="button">
         <span class="subj-fill"></span>
         <span class="subj-label">원가</span>
-        <span class="subj-check">✓</span>
+        <span class="subj-mark"></span>
       </button>
       <button class="subj-btn" data-subj="ta" type="button">
         <span class="subj-fill"></span>
         <span class="subj-label">셈회</span>
-        <span class="subj-check">✓</span>
+        <span class="subj-mark"></span>
       </button>
       <button class="subj-btn" data-subj="tl" type="button">
         <span class="subj-fill"></span>
         <span class="subj-label">셉학</span>
-        <span class="subj-check">✓</span>
+        <span class="subj-mark"></span>
       </button>
     </div>
+
+    </div><!-- /.top-col -->
 
     <!-- Study Record Calendar (Daily / Weekly / Monthly · 2026~2027) -->
     <section class="record-section" aria-label="공부 감지 시간 기록">
@@ -793,6 +910,7 @@
         <button id="tabMonthly" class="tab-pill" type="button">월간</button>
       </div>
 
+      <div id="calSplit" class="cal-split show-timeline">
       <div class="cal-box">
         <div class="cal-nav">
           <div class="cal-nav-left">
@@ -811,6 +929,16 @@
         </div>
       </div>
 
+      <aside id="timelineBox" class="timeline-box" aria-label="일간 상세 타임라인">
+        <div class="tl-header">
+          <span id="tlTitle" class="tl-title">타임라인</span>
+          <span id="tlSub" class="tl-sub"></span>
+        </div>
+        <div id="tlSummary" class="tl-summary"></div>
+        <div id="tlList" class="tl-list"></div>
+      </aside>
+      </div><!-- /.cal-split -->
+
       <div class="backup-row">
         <button id="exportBtn" class="mini-btn" type="button">기록 백업</button>
         <button id="importBtn" class="mini-btn" type="button">기록 복원</button>
@@ -828,14 +956,15 @@
     // Fixed Config & Constants
     // =========================================
     const CONFIG = {
-      GRACE_MS: 2000,          // 유예 2초
-      COOLDOWN_MS: 1000,       // 재알림 1초
-      HEAD_MARGIN: 1.3,        // 머리 범위 1.3배
-      VOLUME: 1.0,             // 알림 볼륨 100%
-      FPS: 3,                  // 절전 3 FPS
+      GRACE_MS: 2000,               // 유예 2초
+      COOLDOWN_MS: 1000,            // 재알림 1초
+      HEAD_MARGIN: 1.3,             // 머리 범위 1.3배
+      VOLUME: 1.0,                  // 알림 볼륨 100%
+      FPS: 3,                       // 절전 3 FPS
       CROWN_OFFSET_RATIO: 0.35,
-      DAY_START_HOUR: 5,       // 05:00 ~ 익일 04:59:59 = 하루 기준
-      HOLD_POP_MS: 1000        // 과목 버튼 1초 꾹 누르기
+      DAY_START_HOUR: 5,            // 05:00 ~ 익일 04:59:59 = 하루 기준
+      HOLD_POP_MS: 1000,            // 과목 버튼 1초 꾹 누르기
+      RETURN_AUTO_CREDIT_MS: 60 * 60 * 1000 // 방법2: 나갔다 1시간 이내 복귀 시 자동 합산
     };
 
     const SUBJECTS = [
@@ -845,19 +974,19 @@
       { id: "tl", name: "셉학", short: "셉", color: "#84cc16", glow: "#a3e635", cls: "stag-tl" }
     ];
 
-    const AWAY_OPTIONS_MIN = [2, 3, 5, 1, 0]; // 0 = OFF
+    const AWAY_OPTIONS_MIN = [2, 3, 5, 1, 0];
     const MIN_YEAR = 2026;
     const MAX_YEAR = 2027;
 
     const SETTINGS_KEY = "head_posture_settings_v3";
     const RECORDS_KEY = "head_posture_study_records_v1";
     const SUBJECTS_KEY = "head_posture_subject_records_v1";
+    const TIMELINE_KEY = "head_posture_timeline_v1";
+    const REST_MERGE_MS = 60 * 1000; // 휴식 1분 이내는 공부 이어진 것으로 처리
     const QUOTE_STATE_KEY = "head_posture_quote_state_v1";
     const LEGACY_LINE_KEY = "posture_line_top_y_pct_v2";
 
-    // =========================================
-    // 100+ Non-Repeating Study & Effort Quotes (rotates every 1~2h)
-    // =========================================
+    // 100 Non-Repeating Study & Effort Quotes
     const QUOTES = [
       ["오늘의 작은 반복이 시험장의 확신이 된다.", ""],
       ["이해되지 않는 한 줄을 넘기지 않는 태도가 실력을 가른다.", ""],
@@ -972,7 +1101,6 @@
     const ctx = canvas.getContext("2d");
     const stage = document.getElementById("stage");
     const stageOverlay = document.getElementById("stageOverlay");
-    const geminiOpenBtn = document.getElementById("geminiOpenBtn");
     const statusText = document.getElementById("statusText");
     const alertBar = document.getElementById("alertBar");
     const todayLiveEl = document.getElementById("todayLive");
@@ -996,7 +1124,6 @@
 
     const subjBtns = Array.from(document.querySelectorAll(".subj-btn"));
 
-    // Calendar DOM refs
     const tabDaily = document.getElementById("tabDaily");
     const tabWeekly = document.getElementById("tabWeekly");
     const tabMonthly = document.getElementById("tabMonthly");
@@ -1007,9 +1134,172 @@
     const calBody = document.getElementById("calBody");
     const calLegend = document.getElementById("calLegend");
     const calTotal = document.getElementById("calTotal");
+    const appRoot = document.getElementById("appRoot");
+    const calSplit = document.getElementById("calSplit");
+    const timelineBox = document.getElementById("timelineBox");
+    const tlTitle = document.getElementById("tlTitle");
+    const tlSub = document.getElementById("tlSub");
+    const tlSummary = document.getElementById("tlSummary");
+    const tlList = document.getElementById("tlList");
     const exportBtn = document.getElementById("exportBtn");
     const importBtn = document.getElementById("importBtn");
     const importInput = document.getElementById("importInput");
+
+    // =========================================
+    // 100 Distinct Burst / Crater Mark SVG Generator
+    // =========================================
+    function mulberry32(seed) {
+      let a = seed >>> 0;
+      return function() {
+        a |= 0; a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function generateBurstMarkSVG(patternId, mainColor, glowColor) {
+      const pid = ((Number(patternId) || 0) % 100 + 100) % 100;
+      const rand = mulberry32(pid * 9301 + 49297);
+      const archetype = pid % 10; // 10 visual styles x 10 seeded variations = 100 distinct marks
+      const cx = 50 + (rand() - 0.5) * 14;
+      const cy = 25 + (rand() - 0.5) * 6;
+      const uid = `m${pid}_${Math.floor(rand() * 1e6)}`;
+
+      let parts = [];
+
+      // Soft indented dark pit shadow underneath
+      const pitRx = 14 + rand() * 14;
+      const pitRy = 8 + rand() * 7;
+      parts.push(`<ellipse cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" rx="${pitRx.toFixed(1)}" ry="${pitRy.toFixed(1)}" fill="rgba(0,0,0,0.68)"/>`);
+
+      if (archetype === 0) {
+        // Deep crater with jagged rim + radial cracks
+        const pts = [];
+        const n = 10 + Math.floor(rand() * 6);
+        for (let i = 0; i < n; i++) {
+          const a = (Math.PI * 2 * i) / n;
+          const r = (9 + rand() * 8) * (i % 2 === 0 ? 1.15 : 0.78);
+          pts.push(`${(cx + Math.cos(a) * r * 1.4).toFixed(1)},${(cy + Math.sin(a) * r * 0.85).toFixed(1)}`);
+        }
+        parts.push(`<polygon points="${pts.join(' ')}" fill="#07080a" stroke="${mainColor}" stroke-width="1.3" stroke-opacity="0.72"/>`);
+        for (let i = 0; i < 6 + Math.floor(rand() * 5); i++) {
+          const a = rand() * Math.PI * 2;
+          const r1 = 8 + rand() * 5;
+          const r2 = 18 + rand() * 16;
+          parts.push(`<line x1="${(cx + Math.cos(a) * r1 * 1.2).toFixed(1)}" y1="${(cy + Math.sin(a) * r1 * 0.7).toFixed(1)}" x2="${(cx + Math.cos(a) * r2 * 1.3).toFixed(1)}" y2="${(cy + Math.sin(a) * r2 * 0.75).toFixed(1)}" stroke="${glowColor}" stroke-width="${(0.7 + rand() * 1).toFixed(1)}" stroke-opacity="0.65" stroke-linecap="round"/>`);
+        }
+      } else if (archetype === 1) {
+        // Shattered glass web cracks
+        const rays = 7 + Math.floor(rand() * 5);
+        const angles = [];
+        for (let i = 0; i < rays; i++) {
+          const a = (Math.PI * 2 * i) / rays + (rand() - 0.5) * 0.35;
+          angles.push(a);
+          const len = 16 + rand() * 20;
+          const mx = cx + Math.cos(a + 0.1) * (len * 0.55);
+          const my = cy + Math.sin(a + 0.1) * (len * 0.38);
+          const ex = cx + Math.cos(a) * len * 1.25;
+          const ey = cy + Math.sin(a) * len * 0.72;
+          parts.push(`<polyline points="${cx.toFixed(1)},${cy.toFixed(1)} ${mx.toFixed(1)},${my.toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)}" fill="none" stroke="${glowColor}" stroke-width="1.1" stroke-opacity="0.72"/>`);
+        }
+        // Web rings
+        [0.35, 0.65].forEach(scale => {
+          const ringPts = angles.map(a => `${(cx + Math.cos(a) * 20 * scale).toFixed(1)},${(cy + Math.sin(a) * 12 * scale).toFixed(1)}`);
+          parts.push(`<polygon points="${ringPts.join(' ')}" fill="none" stroke="${mainColor}" stroke-width="0.8" stroke-opacity="0.5"/>`);
+        });
+        parts.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.5" fill="#050608" stroke="${glowColor}" stroke-width="1.2"/>`);
+      } else if (archetype === 2) {
+        // Paint / ink splatter burst
+        const blobs = 12 + Math.floor(rand() * 10);
+        for (let i = 0; i < blobs; i++) {
+          const a = rand() * Math.PI * 2;
+          const dist = 4 + rand() * 24;
+          const r = 1.2 + rand() * 4.2;
+          const bx = cx + Math.cos(a) * dist * 1.3;
+          const by = cy + Math.sin(a) * dist * 0.7;
+          parts.push(`<circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="${r.toFixed(1)}" fill="${i % 3 === 0 ? glowColor : mainColor}" fill-opacity="${(0.35 + rand() * 0.45).toFixed(2)}"/>`);
+        }
+        parts.push(`<ellipse cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" rx="${(6 + rand() * 5).toFixed(1)}" ry="${(4 + rand() * 3).toFixed(1)}" fill="#07080a" stroke="${mainColor}" stroke-width="1.4" stroke-opacity="0.6"/>`);
+      } else if (archetype === 3) {
+        // Scorched blast ring + ember ash
+        parts.push(`<defs><radialGradient id="${uid}"><stop offset="0%" stop-color="#040507" stop-opacity="0.95"/><stop offset="65%" stop-color="${mainColor}" stop-opacity="0.42"/><stop offset="100%" stop-color="${mainColor}" stop-opacity="0"/></radialGradient></defs>`);
+        parts.push(`<ellipse cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" rx="${(18 + rand() * 12).toFixed(1)}" ry="${(11 + rand() * 6).toFixed(1)}" fill="url(#${uid})"/>`);
+        for (let i = 0; i < 10; i++) {
+          const a = rand() * Math.PI * 2;
+          const d = 10 + rand() * 16;
+          parts.push(`<circle cx="${(cx + Math.cos(a) * d * 1.3).toFixed(1)}" cy="${(cy + Math.sin(a) * d * 0.7).toFixed(1)}" r="${(0.9 + rand() * 1.8).toFixed(1)}" fill="${glowColor}" fill-opacity="0.7"/>`);
+        }
+      } else if (archetype === 4) {
+        // Starburst impact dent
+        const spikes = 8 + Math.floor(rand() * 6);
+        const pts = [];
+        for (let i = 0; i < spikes * 2; i++) {
+          const a = (Math.PI * i) / spikes + rand() * 0.15;
+          const r = i % 2 === 0 ? (15 + rand() * 11) : (5 + rand() * 4);
+          pts.push(`${(cx + Math.cos(a) * r * 1.35).toFixed(1)},${(cy + Math.sin(a) * r * 0.78).toFixed(1)}`);
+        }
+        parts.push(`<polygon points="${pts.join(' ')}" fill="#06070a" stroke="${mainColor}" stroke-width="1.2" stroke-opacity="0.75"/>`);
+        parts.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3" fill="${glowColor}" fill-opacity="0.55"/>`);
+      } else if (archetype === 5) {
+        // Concentric dented ripples
+        const rings = 3 + Math.floor(rand() * 2);
+        for (let i = 1; i <= rings; i++) {
+          const rx = i * (6.5 + rand() * 2.5);
+          const ry = i * (3.8 + rand() * 1.5);
+          const dash = i % 2 === 0 ? `stroke-dasharray="${(3 + rand() * 4).toFixed(1)} ${(2 + rand() * 3).toFixed(1)}"` : "";
+          parts.push(`<ellipse cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" rx="${rx.toFixed(1)}" ry="${ry.toFixed(1)}" fill="${i === 1 ? '#060709' : 'none'}" stroke="${i === rings ? glowColor : mainColor}" stroke-width="${(1.5 - i * 0.25).toFixed(1)}" stroke-opacity="${(0.8 - i * 0.14).toFixed(2)}" ${dash}/>`);
+        }
+      } else if (archetype === 6) {
+        // Shattered polygonal debris chunks
+        const chunks = 8 + Math.floor(rand() * 6);
+        for (let i = 0; i < chunks; i++) {
+          const a = (Math.PI * 2 * i) / chunks + (rand() - 0.5) * 0.4;
+          const d = 7 + rand() * 16;
+          const px = cx + Math.cos(a) * d * 1.3;
+          const py = cy + Math.sin(a) * d * 0.75;
+          const sz = 2.5 + rand() * 3.8;
+          const rot = Math.floor(rand() * 360);
+          parts.push(`<polygon points="0,${(-sz).toFixed(1)} ${sz.toFixed(1)},${(sz * 0.8).toFixed(1)} ${(-sz * 0.9).toFixed(1)},${(sz * 0.6).toFixed(1)}" transform="translate(${px.toFixed(1)} ${py.toFixed(1)}) rotate(${rot})" fill="${i % 2 === 0 ? mainColor : glowColor}" fill-opacity="${(0.45 + rand() * 0.35).toFixed(2)}"/>`);
+        }
+        parts.push(`<ellipse cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" rx="7" ry="4.5" fill="#050608" stroke="${mainColor}" stroke-width="1" stroke-opacity="0.5"/>`);
+      } else if (archetype === 7) {
+        // Slashed claw / torn impact marks
+        const cuts = 3 + Math.floor(rand() * 3);
+        const baseAngle = -0.6 + rand() * 1.2;
+        for (let i = 0; i < cuts; i++) {
+          const off = (i - (cuts - 1) / 2) * 7.5;
+          const len = 18 + rand() * 12;
+          const x1 = cx + off - Math.cos(baseAngle) * len;
+          const y1 = cy - Math.sin(baseAngle) * len * 0.55;
+          const x2 = cx + off + Math.cos(baseAngle) * len;
+          const y2 = cy + Math.sin(baseAngle) * len * 0.55;
+          parts.push(`<path d="M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${(cx + off).toFixed(1)} ${(cy + (rand() - 0.5) * 6).toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="${i % 2 === 0 ? glowColor : mainColor}" stroke-width="${(1.4 + rand() * 1.2).toFixed(1)}" stroke-opacity="0.78" stroke-linecap="round"/>`);
+        }
+      } else if (archetype === 8) {
+        // Pixelated digital glitch burst
+        const blocks = 14 + Math.floor(rand() * 8);
+        for (let i = 0; i < blocks; i++) {
+          const bx = cx + (rand() - 0.5) * 56;
+          const by = cy + (rand() - 0.5) * 30;
+          const w = 2.5 + rand() * 5.5;
+          const h = 2 + rand() * 4;
+          parts.push(`<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="0.8" fill="${i % 3 === 0 ? glowColor : mainColor}" fill-opacity="${(0.32 + rand() * 0.48).toFixed(2)}"/>`);
+        }
+        parts.push(`<rect x="${(cx - 8).toFixed(1)}" y="${(cy - 5).toFixed(1)}" width="16" height="10" rx="2" fill="#060709" stroke="${mainColor}" stroke-width="1" stroke-opacity="0.6"/>`);
+      } else {
+        // Impact hole + flying sparks & dust ring
+        parts.push(`<ellipse cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" rx="${(9 + rand() * 5).toFixed(1)}" ry="${(5.5 + rand() * 3).toFixed(1)}" fill="#040507" stroke="${glowColor}" stroke-width="1.5" stroke-opacity="0.8"/>`);
+        for (let i = 0; i < 12; i++) {
+          const a = (Math.PI * 2 * i) / 12 + (rand() - 0.5) * 0.25;
+          const r1 = 11 + rand() * 4;
+          const r2 = r1 + 5 + rand() * 8;
+          parts.push(`<line x1="${(cx + Math.cos(a) * r1 * 1.3).toFixed(1)}" y1="${(cy + Math.sin(a) * r1 * 0.72).toFixed(1)}" x2="${(cx + Math.cos(a) * r2 * 1.3).toFixed(1)}" y2="${(cy + Math.sin(a) * r2 * 0.72).toFixed(1)}" stroke="${i % 2 === 0 ? mainColor : glowColor}" stroke-width="1.4" stroke-opacity="0.72" stroke-linecap="round"/>`);
+        }
+      }
+
+      return `<svg viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true">${parts.join("")}</svg>`;
+    }
 
     // =========================================
     // Quote Rotation Engine (1~2 hours, non-repeating deck)
@@ -1023,12 +1313,11 @@
         const j = Math.floor(Math.random() * (i + 1));
         [arr[i], arr[j]] = [arr[j], arr[i]];
       }
-      if (excludeIdx >= 0) arr.unshift(excludeIdx); // put last-shown at bottom of new stack
+      if (excludeIdx >= 0) arr.unshift(excludeIdx);
       return arr;
     }
 
     function randomQuoteIntervalMs() {
-      // 60 ~ 120 minutes (1~2 hours)
       const mins = 60 + Math.floor(Math.random() * 61);
       return mins * 60 * 1000;
     }
@@ -1128,7 +1417,6 @@
       return `${h}H ${pad2(m)}M`;
     }
 
-    // Add elapsed interval [startMs, endMs] cleanly split across 05:00 AM boundaries
     function addIntervalToRecords(startMs, endMs) {
       if (endMs <= startMs) return 0;
       let cursor = startMs;
@@ -1136,7 +1424,6 @@
       while (cursor < endMs) {
         const key = getStudyDayKey(cursor);
         const dayDate = keyToDate(key);
-        // Next 05:00 AM boundary
         const nextBoundary = new Date(
           dayDate.getFullYear(),
           dayDate.getMonth(),
@@ -1231,6 +1518,7 @@
       return {};
     }
 
+    // Stores pattern index 0..99 (or legacy true -> converted to distinct 0..99)
     function loadSubjectRecords() {
       try {
         const raw = localStorage.getItem(SUBJECTS_KEY);
@@ -1242,8 +1530,14 @@
           for (const [k, obj] of Object.entries(parsed)) {
             if (/^\d{4}-\d{2}-\d{2}$/.test(k) && obj && typeof obj === "object") {
               const entry = {};
+              let fallback = 0;
               for (const id of validIds) {
-                if (obj[id]) entry[id] = true;
+                const val = obj[id];
+                if (typeof val === "number" && val >= 0 && val < 100) {
+                  entry[id] = Math.floor(val);
+                } else if (val === true) {
+                  entry[id] = (fallback++ * 17) % 100;
+                }
               }
               if (Object.keys(entry).length > 0) clean[k] = entry;
             }
@@ -1256,7 +1550,7 @@
 
     const saved = loadSavedSettings();
     let studyRecords = loadRecords();
-    let subjectRecords = loadSubjectRecords(); // { "YYYY-MM-DD": { fm: true, ... } }
+    let subjectRecords = loadSubjectRecords();
 
     let postureLineY = saved.postureLinePct / 100;
     let postureEnabled = saved.postureEnabled;
@@ -1284,20 +1578,224 @@
       try { localStorage.setItem(SUBJECTS_KEY, JSON.stringify(subjectRecords)); } catch (_) {}
     }
 
+    function loadTimelineRecords() {
+      try {
+        const raw = localStorage.getItem(TIMELINE_KEY);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          const clean = {};
+          for (const [k, arr] of Object.entries(parsed)) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(arr)) {
+              const valid = arr.filter(x =>
+                x && (x.type === "study" || x.type === "rest" || x.type === "away") &&
+                typeof x.start === "number" && typeof x.end === "number" && x.end >= x.start
+              );
+              if (valid.length > 0) clean[k] = valid;
+            }
+          }
+          return clean;
+        }
+      } catch (_) {}
+      return {};
+    }
+
+    let timelineRecords = loadTimelineRecords(); // { "YYYY-MM-DD": [{type, start, end}] }
+    let activeSession = null; // { type: "study"|"away", start: ms }
+
+    function saveTimelineRecords() {
+      try { localStorage.setItem(TIMELINE_KEY, JSON.stringify(timelineRecords)); } catch (_) {}
+    }
+
+    function pushTimelineSegment(type, startMs, endMs) {
+      if (endMs <= startMs) return;
+      let cursor = startMs;
+      while (cursor < endMs) {
+        const key = getStudyDayKey(cursor);
+        const dayDate = keyToDate(key);
+        const nextBoundary = new Date(
+          dayDate.getFullYear(),
+          dayDate.getMonth(),
+          dayDate.getDate() + 1,
+          CONFIG.DAY_START_HOUR, 0, 0, 0
+        ).getTime();
+        const segEnd = Math.min(endMs, nextBoundary);
+        if (segEnd > cursor) {
+          if (!timelineRecords[key]) timelineRecords[key] = [];
+          const list = timelineRecords[key];
+          const prev = list.length > 0 ? list[list.length - 1] : null;
+          if (prev && prev.type === type && cursor <= prev.end + 1500) {
+            prev.end = Math.max(prev.end, segEnd);
+          } else {
+            list.push({ type, start: cursor, end: segEnd });
+          }
+        }
+        if (segEnd <= cursor) break;
+        cursor = segEnd;
+      }
+      saveTimelineRecords();
+    }
+
+    function beginStudySession(nowMs = Date.now()) {
+      if (activeSession && activeSession.type === "study") return;
+      if (activeSession && activeSession.type === "away") {
+        pushTimelineSegment("away", activeSession.start, nowMs);
+        activeSession = { type: "study", start: nowMs };
+        return;
+      }
+      const key = getStudyDayKey(nowMs);
+      const list = timelineRecords[key];
+      const last = list && list.length > 0 ? list[list.length - 1] : null;
+      if (last) {
+        const gap = nowMs - last.end;
+        if (last.type === "study" && gap >= 0 && gap <= REST_MERGE_MS) {
+          // 휴식 1분 이내 -> 공부 이어진 것으로 병합
+          list.pop();
+          saveTimelineRecords();
+          activeSession = { type: "study", start: last.start };
+          return;
+        } else if (gap > REST_MERGE_MS) {
+          // 1분 초과 정지 구간 -> 휴식으로 기록
+          pushTimelineSegment("rest", last.end, nowMs);
+        }
+      }
+      activeSession = { type: "study", start: nowMs };
+    }
+
+    function closeActiveSession(endMs = Date.now()) {
+      if (!activeSession) return;
+      if (endMs > activeSession.start) {
+        pushTimelineSegment(activeSession.type, activeSession.start, endMs);
+      }
+      activeSession = null;
+      saveTimelineRecords();
+    }
+
+    function formatClockHM(ms) {
+      const d = new Date(ms);
+      return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    }
+
+    function formatDurationKo(ms) {
+      const totalMin = Math.round(ms / 60000);
+      if (totalMin < 1) return "1분 미만";
+      const h = Math.floor(totalMin / 60);
+      const m = totalMin % 60;
+      if (h > 0 && m > 0) return `${h}시간 ${m}분`;
+      if (h > 0) return `${h}시간`;
+      return `${m}분`;
+    }
+
+    function renderTimeline() {
+      const isDaily = (calMode === "daily");
+      appRoot.classList.toggle("daily-wide", isDaily);
+      calSplit.classList.toggle("show-timeline", isDaily);
+      timelineBox.classList.toggle("hidden", !isDaily);
+      if (!isDaily) return;
+
+      const d = keyToDate(selectedDayKey);
+      tlTitle.textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 타임라인`;
+
+      const rawList = (timelineRecords[selectedDayKey] || []).map(x => ({ ...x, live: false }));
+      const now = Date.now();
+      if (activeSession && getStudyDayKey(now) === selectedDayKey && now > activeSession.start) {
+        const startOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate(), CONFIG.DAY_START_HOUR, 0, 0, 0).getTime();
+        rawList.push({
+          type: activeSession.type,
+          start: Math.max(activeSession.start, startOfDay),
+          end: now,
+          live: true
+        });
+      }
+
+      if (rawList.length === 0) {
+        tlSub.textContent = "0건";
+        tlSummary.innerHTML = "";
+        tlList.innerHTML = `<div class="tl-empty">기록된 타임라인이 없습니다.<br/>감지를 시작하면 공부·휴식·자리비움이<br/>시간순으로 자동 기록됩니다.</div>`;
+        return;
+      }
+
+      let sumStudy = 0, sumRest = 0, sumAway = 0;
+      rawList.forEach(item => {
+        const dur = Math.max(0, item.end - item.start);
+        if (item.type === "study") sumStudy += dur;
+        else if (item.type === "rest") sumRest += dur;
+        else if (item.type === "away") sumAway += dur;
+      });
+
+      tlSub.textContent = `${rawList.length}건`;
+      const pills = [];
+      if (sumStudy > 0) pills.push(`<span class="tl-sum-pill study">공부 ${formatDurationKo(sumStudy)}</span>`);
+      if (sumRest > 0) pills.push(`<span class="tl-sum-pill rest">휴식 ${formatDurationKo(sumRest)}</span>`);
+      if (sumAway > 0) pills.push(`<span class="tl-sum-pill away">자리비움 ${formatDurationKo(sumAway)}</span>`);
+      tlSummary.innerHTML = pills.join("");
+
+      const labelMap = { study: "공부", rest: "휴식", away: "자리비움" };
+      tlList.innerHTML = rawList.map(item => {
+        const sStr = formatClockHM(item.start);
+        const eStr = item.live ? "진행 중" : formatClockHM(item.end);
+        const durStr = formatDurationKo(Math.max(0, item.end - item.start));
+        return `<div class="tl-item type-${item.type}${item.live ? " is-live" : ""}">
+          <div class="tl-left">
+            <span class="tl-badge type-${item.type}">${labelMap[item.type]}</span>
+            <span class="tl-range">${sStr}~${eStr}</span>
+          </div>
+          <span class="tl-dur">(${durStr})</span>
+        </div>`;
+      }).join("");
+      tlList.scrollTop = tlList.scrollHeight;
+    }
+
     function isSubjectPopped(dayKey, subjId) {
-      return !!(subjectRecords[dayKey] && subjectRecords[dayKey][subjId]);
+      return !!(subjectRecords[dayKey] && subjectRecords[dayKey][subjId] !== undefined);
+    }
+
+    function pickDistinctPatternId(dayKey) {
+      const used = new Set();
+      const usedArchetypes = new Set();
+      const entry = subjectRecords[dayKey];
+      if (entry) {
+        for (const val of Object.values(entry)) {
+          if (typeof val === "number") {
+            used.add(val);
+            usedArchetypes.add(val % 10);
+          }
+        }
+      }
+      // Prefer a pattern whose archetype is not yet used today so all 4 look clearly different
+      const preferred = [];
+      for (let i = 0; i < 100; i++) {
+        if (!used.has(i) && !usedArchetypes.has(i % 10)) preferred.push(i);
+      }
+      if (preferred.length > 0) {
+        return preferred[Math.floor(Math.random() * preferred.length)];
+      }
+      return Math.floor(Math.random() * 100);
     }
 
     function syncSubjectButtons() {
       const todayKey = getStudyDayKey();
       subjBtns.forEach(btn => {
         const id = btn.dataset.subj;
-        btn.classList.toggle("popped", isSubjectPopped(todayKey, id));
+        const meta = SUBJECTS.find(s => s.id === id);
+        const markEl = btn.querySelector(".subj-mark");
+        const popped = isSubjectPopped(todayKey, id);
+        btn.classList.toggle("popped", popped);
+        if (popped) {
+          const patId = subjectRecords[todayKey][id];
+          if (btn.dataset.renderedPat !== String(patId)) {
+            markEl.innerHTML = generateBurstMarkSVG(patId, meta.color, meta.glow);
+            btn.dataset.renderedPat = String(patId);
+          }
+        } else {
+          markEl.innerHTML = "";
+          delete btn.dataset.renderedPat;
+        }
       });
     }
 
     // =========================================
-    // Particle Explosion FX + Punchy Pop Sound
+    // Particle Explosion FX (Silent — no pop sound)
     // =========================================
     let particles = [];
     let shockwaves = [];
@@ -1313,23 +1811,23 @@
     window.addEventListener("resize", resizeFxCanvas);
 
     function spawnExplosion(cx, cy, mainColor, glowColor, isUndo = false) {
-      const count = isUndo ? 14 : 38;
+      const count = isUndo ? 14 : 42;
       shockwaves.push({
         x: cx,
         y: cy,
         r: 10,
-        maxR: isUndo ? 58 : 115,
+        maxR: isUndo ? 55 : 120,
         alpha: 0.95,
         color: isUndo ? "#94a3b8" : glowColor,
-        lineW: isUndo ? 3 : 6
+        lineW: isUndo ? 3 : 6.5
       });
       if (!isUndo) {
         shockwaves.push({
           x: cx,
           y: cy,
           r: 4,
-          maxR: 72,
-          alpha: 0.85,
+          maxR: 76,
+          alpha: 0.9,
           color: "#ffffff",
           lineW: 3
         });
@@ -1337,8 +1835,8 @@
 
       for (let i = 0; i < count; i++) {
         const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.35;
-        const speed = (isUndo ? 2.2 : 4.2) + Math.random() * (isUndo ? 3.5 : 8.5);
-        const size = (isUndo ? 2.5 : 3.2) + Math.random() * 4.5;
+        const speed = (isUndo ? 2.2 : 4.5) + Math.random() * (isUndo ? 3.5 : 9.0);
+        const size = (isUndo ? 2.5 : 3.2) + Math.random() * 4.8;
         const palette = isUndo
           ? ["#94a3b8", "#cbd5e1", mainColor]
           : [mainColor, glowColor, "#ffffff", mainColor];
@@ -1346,8 +1844,8 @@
           x: cx,
           y: cy,
           vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - (isUndo ? 0.5 : 2.2),
-          gravity: 0.24,
+          vy: Math.sin(angle) * speed - (isUndo ? 0.5 : 2.4),
+          gravity: 0.25,
           drag: 0.94,
           size,
           alpha: 1,
@@ -1418,79 +1916,7 @@
       }
     }
 
-    function playPopSound(isUndo = false) {
-      initAudio();
-      if (!audioCtx) return;
-      const now = audioCtx.currentTime;
-
-      if (isUndo) {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(520, now);
-        osc.frequency.exponentialRampToValueAtTime(240, now + 0.14);
-        gain.gain.setValueAtTime(0.3, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start(now);
-        osc.stop(now + 0.17);
-        return;
-      }
-
-      // 1) Punchy low thud (타격감 묵직한 베이스)
-      const thud = audioCtx.createOscillator();
-      const thudGain = audioCtx.createGain();
-      thud.type = "sine";
-      thud.frequency.setValueAtTime(190, now);
-      thud.frequency.exponentialRampToValueAtTime(48, now + 0.13);
-      thudGain.gain.setValueAtTime(0.85, now);
-      thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-      thud.connect(thudGain);
-      thudGain.connect(audioCtx.destination);
-      thud.start(now);
-      thud.stop(now + 0.16);
-
-      // 2) Crisp burst pop noise
-      try {
-        const bufSize = Math.floor(audioCtx.sampleRate * 0.08);
-        const buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
-        const data = buf.getChannelData(0);
-        for (let i = 0; i < bufSize; i++) {
-          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.22));
-        }
-        const noise = audioCtx.createBufferSource();
-        noise.buffer = buf;
-        const filter = audioCtx.createBiquadFilter();
-        filter.type = "bandpass";
-        filter.frequency.setValueAtTime(1400, now);
-        const nGain = audioCtx.createGain();
-        nGain.gain.setValueAtTime(0.55, now);
-        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
-        noise.connect(filter);
-        filter.connect(nGain);
-        nGain.connect(audioCtx.destination);
-        noise.start(now);
-      } catch (_) {}
-
-      // 3) Bright victory sparkle chord
-      [659.25, 880, 1318.5].forEach((freq, idx) => {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = "triangle";
-        const t = now + idx * 0.025;
-        osc.frequency.setValueAtTime(freq, t);
-        gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.exponentialRampToValueAtTime(0.24, t + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start(t);
-        osc.stop(t + 0.3);
-      });
-    }
-
-    // Hold-for-1-second controller for the 4 subject buttons
+    // Hold-for-1-second controller for the 4 subject buttons (silent)
     let activeHold = null;
 
     function cancelActiveHold() {
@@ -1514,13 +1940,12 @@
           delete subjectRecords[todayKey];
         }
       } else {
-        subjectRecords[todayKey][subjId] = true;
+        subjectRecords[todayKey][subjId] = pickDistinctPatternId(todayKey);
       }
       saveSubjectRecords();
       syncSubjectButtons();
       renderCalendar();
 
-      // Visual recoil + particle burst + sound + haptics
       const rect = btn.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
@@ -1528,23 +1953,20 @@
       btn.classList.remove("pop-burst");
       void btn.offsetWidth;
       btn.classList.add("pop-burst");
-      setTimeout(() => btn.classList.remove("pop-burst"), 450);
+      setTimeout(() => btn.classList.remove("pop-burst"), 420);
 
       spawnExplosion(cx, cy, meta.color, meta.glow, wasPopped);
-      playPopSound(wasPopped);
       if (navigator.vibrate) {
-        navigator.vibrate(wasPopped ? 25 : [25, 25, 55]);
+        navigator.vibrate(wasPopped ? 20 : [25, 25, 50]);
       }
     }
 
     subjBtns.forEach(btn => {
       const fill = btn.querySelector(".subj-fill");
-
       btn.addEventListener("contextmenu", (e) => e.preventDefault());
 
       btn.addEventListener("pointerdown", (e) => {
         e.preventDefault();
-        unlockAudio();
         cancelActiveHold();
 
         const startMs = performance.now();
@@ -1569,9 +1991,7 @@
       });
 
       const stopHold = () => {
-        if (activeHold && activeHold.btn === btn) {
-          cancelActiveHold();
-        }
+        if (activeHold && activeHold.btn === btn) cancelActiveHold();
       };
       btn.addEventListener("pointerup", stopHold);
       btn.addEventListener("pointercancel", stopHold);
@@ -1579,7 +1999,7 @@
     });
 
     // =========================================
-    // Active Detection Time Tracker & Away Auto-Pause
+    // Active Detection Time Tracker, Away Auto-Pause & Method 2 Auto-Credit
     // =========================================
     let lastTrackMs = null;
     let trackCarryMs = 0;
@@ -1590,9 +2010,8 @@
     let isAwayPaused = false;
     let unseenAddedByDay = {};
 
-    // Gemini web tab-switch time-keep tracker (only set when user clicks 제미나이 ↗)
-    let geminiAwayStartMs = null;
-    // Brief Split-View camera pause tracker (keeps counting while taking a photo in Split View)
+    // Method 2: When leaving page while detecting, credit elapsed time if returning within 15 min
+    let hiddenStartMs = null;
     let splitCamWaitStartMs = null;
 
     function clearAwayState() {
@@ -1620,6 +2039,15 @@
       trackCarryMs = 0;
       resetViolationState();
 
+      // Close study at actual departure time (lastPresenceMs) and begin away segment
+      const awayStart = lastPresenceMs;
+      if (activeSession && activeSession.type === "study") {
+        if (awayStart > activeSession.start) {
+          pushTimelineSegment("study", activeSession.start, awayStart);
+        }
+      }
+      activeSession = { type: "away", start: awayStart };
+
       for (const [k, addedSec] of Object.entries(unseenAddedByDay)) {
         if (addedSec > 0 && studyRecords[k]) {
           studyRecords[k] = Math.max(0, studyRecords[k] - addedSec);
@@ -1629,9 +2057,7 @@
       unsavedSec = 0;
       saveRecords();
       updateTodayLiveDisplay();
-      if (!dimOverlay.classList.contains("show")) {
-        renderCalendar();
-      }
+      if (!dimOverlay.classList.contains("show")) renderCalendar();
     }
 
     function tickStudyTimer() {
@@ -1646,7 +2072,6 @@
         renderCalendar();
       }
 
-      // Count when actively detecting, OR briefly waiting for camera while page stays visible in Split View (< 5 min)
       const splitViewCamHold = (
         wantRunning &&
         !streamActive &&
@@ -1681,9 +2106,7 @@
             if (unsavedSec >= 5) {
               unsavedSec = 0;
               saveRecords();
-              if (!dimOverlay.classList.contains("show")) {
-                renderCalendar();
-              }
+              if (!dimOverlay.classList.contains("show")) renderCalendar();
             }
           }
         }
@@ -1741,7 +2164,7 @@
         const entry = subjectRecords[key];
         if (entry) {
           for (const s of SUBJECTS) {
-            if (entry[s.id]) counts[s.id]++;
+            if (entry[s.id] !== undefined) counts[s.id]++;
           }
         }
       }
@@ -1765,7 +2188,7 @@
         const entry = subjectRecords[key];
         if (entry) {
           for (const s of SUBJECTS) {
-            if (entry[s.id]) counts[s.id]++;
+            if (entry[s.id] !== undefined) counts[s.id]++;
           }
         }
       }
@@ -1776,7 +2199,7 @@
       const entry = subjectRecords[dayKey];
       if (!entry) return "";
       const tags = SUBJECTS
-        .filter(s => entry[s.id])
+        .filter(s => entry[s.id] !== undefined)
         .map(s => `<span class="stag stag-day ${s.cls}">${s.short}</span>`)
         .join("");
       return tags ? `<div class="subj-tags">${tags}</div>` : "";
@@ -1816,6 +2239,7 @@
 
       const todayKey = getStudyDayKey();
       const todayDate = keyToDate(todayKey);
+      renderTimeline();
 
       if (calMode === "daily") {
         calPeriodTitle.textContent = `${viewYear}년 ${viewMonth}월`;
@@ -2021,16 +2445,17 @@
       renderCalendar();
     });
 
-    // Backup & Restore JSON (includes time records + popped subjects + settings)
+    // Backup & Restore JSON
     exportBtn.addEventListener("click", () => {
       saveRecords();
       saveSubjectRecords();
       saveSettings();
       const payload = {
-        version: 2,
+        version: 4,
         exportedAt: new Date().toISOString(),
         records: studyRecords,
         subjects: subjectRecords,
+        timelines: timelineRecords,
         settings: {
           postureLinePct: Math.round(postureLineY * 100),
           postureEnabled,
@@ -2073,8 +2498,13 @@
             for (const [k, obj] of Object.entries(data.subjects)) {
               if (/^\d{4}-\d{2}-\d{2}$/.test(k) && obj && typeof obj === "object") {
                 if (!subjectRecords[k]) subjectRecords[k] = {};
+                let fallback = 0;
                 for (const id of validIds) {
-                  if (obj[id]) subjectRecords[k][id] = true;
+                  if (typeof obj[id] === "number" && obj[id] >= 0 && obj[id] < 100) {
+                    subjectRecords[k][id] = Math.floor(obj[id]);
+                  } else if (obj[id] === true) {
+                    subjectRecords[k][id] = (fallback++ * 17) % 100;
+                  }
                 }
               }
             }
@@ -2091,6 +2521,17 @@
             syncControlUi();
             saveSettings();
           }
+          if (data.timelines && typeof data.timelines === "object") {
+            for (const [k, arr] of Object.entries(data.timelines)) {
+              if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(arr)) {
+                timelineRecords[k] = arr.filter(x =>
+                  x && (x.type === "study" || x.type === "rest" || x.type === "away") &&
+                  typeof x.start === "number" && typeof x.end === "number" && x.end >= x.start
+                );
+              }
+            }
+            saveTimelineRecords();
+          }
           saveRecords();
           updateTodayLiveDisplay();
           renderCalendar();
@@ -2101,6 +2542,32 @@
       };
       reader.readAsText(file);
     });
+
+    // =========================================
+    // Fullscreen Helpers
+    // =========================================
+    function enterFullscreenSafe() {
+      try {
+        const el = document.documentElement;
+        if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+          if (el.requestFullscreen) {
+            el.requestFullscreen().catch(() => {});
+          } else if (el.webkitRequestFullscreen) {
+            el.webkitRequestFullscreen();
+          }
+        }
+      } catch (_) {}
+    }
+
+    function exitFullscreenSafe() {
+      try {
+        if (document.fullscreenElement && document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+          document.webkitExitFullscreen();
+        }
+      } catch (_) {}
+    }
 
     // =========================================
     // Detection & Camera Runtime State
@@ -2169,9 +2636,7 @@
       if (!wantRunning) drawIdleLine();
     }
 
-    function enterPowerSaveMode() {
-      dimOverlay.classList.add("show");
-    }
+    function enterPowerSaveMode() { dimOverlay.classList.add("show"); }
     function exitPowerSaveMode() {
       dimOverlay.classList.remove("show");
       renderCalendar();
@@ -2186,7 +2651,7 @@
       errorBox.innerHTML = "";
     }
 
-    // Audio
+    // Audio (Only for head/posture alert beeps)
     function initAudio() {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
@@ -2526,9 +2991,10 @@
     async function startDetection() {
       clearError();
       unlockAudio();
+      enterFullscreenSafe(); // Request fullscreen on detection start
       wantRunning = true;
       wasAway = false;
-      geminiAwayStartMs = null;
+      hiddenStartMs = null;
       splitCamWaitStartMs = null;
       toggleBtn.disabled = true;
       statusText.textContent = "카메라 연결 중...";
@@ -2542,6 +3008,7 @@
       }
 
       resetViolationState();
+      beginStudySession(Date.now());
       toggleBtn.textContent = "감지 정지";
       toggleBtn.classList.add("running");
       requestWakeLock();
@@ -2553,13 +3020,15 @@
     function stopDetection() {
       wantRunning = false;
       wasAway = false;
-      geminiAwayStartMs = null;
+      hiddenStartMs = null;
       splitCamWaitStartMs = null;
+      closeActiveSession(Date.now());
       saveRecords();
       stopRecoveryPolling();
       if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; }
       cleanupStreamOnly();
       exitPowerSaveMode();
+      exitFullscreenSafe();
       stageOverlay.classList.remove("hidden");
       toggleBtn.textContent = "감지 시작";
       toggleBtn.classList.remove("running");
@@ -2669,7 +3138,9 @@
           if (isAwayPaused) {
             isAwayPaused = false;
             lastTrackMs = nowMs;
+            beginStudySession(nowMs);
             updateTodayLiveDisplay();
+            if (!dimOverlay.classList.contains("show")) renderTimeline();
           }
         } else if (awayPauseMin > 0 && !isAwayPaused) {
           const awayLimitMs = awayPauseMin * 60 * 1000;
@@ -2845,18 +3316,6 @@
     canvas.addEventListener("pointerup", endDrag);
     canvas.addEventListener("pointercancel", endDrag);
 
-    // Gemini tab button: opens Gemini web in new tab & counts full away time upon return (no time limit)
-    geminiOpenBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
-    geminiOpenBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (wantRunning) {
-        geminiAwayStartMs = Date.now();
-        wasAway = true;
-        saveRecords();
-      }
-      window.open("https://gemini.google.com", "_blank", "noopener");
-    });
-
     lineRange.addEventListener("input", () => setPostureLinePct(parseInt(lineRange.value, 10)));
     lineUpBtn.addEventListener("click", () => setPostureLinePct(Math.round(postureLineY * 100) - 3));
     lineDownBtn.addEventListener("click", () => setPostureLinePct(Math.round(postureLineY * 100) + 3));
@@ -2914,25 +3373,39 @@
       exitPowerSaveMode();
     });
 
-    // App / Tab Return & Persistence
+    // App / Tab Return & Method 2 Auto-Credit (within 15 min)
     function handleAppReturn() {
       checkQuoteRotation();
       if (!wantRunning) return;
       requestWakeLock();
       initAudio();
 
-      // Credit unlimited elapsed time ONLY when user went via 제미나이 ↗ button
-      if (geminiAwayStartMs !== null) {
+      if (hiddenStartMs !== null) {
         const now = Date.now();
-        const added = addIntervalToRecords(geminiAwayStartMs, now);
-        geminiAwayStartMs = null;
-        lastTrackMs = now;
-        clearAwayState();
-        if (added > 0) {
-          saveRecords();
-          updateTodayLiveDisplay();
+        const elapsedMs = now - hiddenStartMs;
+        hiddenStartMs = null;
+        if (elapsedMs > 0 && elapsedMs <= CONFIG.RETURN_AUTO_CREDIT_MS) {
+          const added = addIntervalToRecords(now - elapsedMs, now);
+          if (added > 0) {
+            saveRecords();
+            updateTodayLiveDisplay();
+            renderCalendar();
+          }
+        } else if (elapsedMs > CONFIG.RETURN_AUTO_CREDIT_MS) {
+          // 1시간 초과 이탈 -> 이탈 시점에서 공부 종료, 복귀까지 휴식 기록 후 새 공부 시작
+          const leftAt = now - elapsedMs;
+          if (activeSession && activeSession.type === "study") {
+            if (leftAt > activeSession.start) {
+              pushTimelineSegment("study", activeSession.start, leftAt);
+            }
+            activeSession = null;
+          }
+          pushTimelineSegment("rest", leftAt, now);
+          activeSession = { type: "study", start: now };
           renderCalendar();
         }
+        lastTrackMs = now;
+        clearAwayState();
       }
 
       if (wasAway) {
@@ -2952,6 +3425,9 @@
         if (wantRunning) {
           wasAway = true;
           splitCamWaitStartMs = null;
+          if (!isAwayPaused && hiddenStartMs === null) {
+            hiddenStartMs = Date.now();
+          }
         }
         saveSettings();
         saveRecords();
