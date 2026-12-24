@@ -999,6 +999,7 @@
     const RECORDS_KEY = "head_posture_study_records_v1";
     const SUBJECTS_KEY = "head_posture_subject_records_v1";
     const TIMELINE_KEY = "head_posture_timeline_v1";
+    const ACTIVE_SESSION_KEY = "head_posture_active_session_v1";
     const REST_MERGE_MS = 60 * 1000; // 휴식 1분 이내는 공부 이어진 것으로 처리
     const QUOTE_STATE_KEY = "head_posture_quote_state_v1";
     const LEGACY_LINE_KEY = "posture_line_top_y_pct_v2";
@@ -1625,7 +1626,43 @@
       try { localStorage.setItem(TIMELINE_KEY, JSON.stringify(timelineRecords)); } catch (_) {}
     }
 
-    function pushTimelineSegment(type, startMs, endMs) {
+    function saveActiveSessionCheckpoint(nowMs = Date.now()) {
+      try {
+        if (activeSession && typeof activeSession.start === "number") {
+          const updatedAt = Math.max(nowMs, activeSession.start);
+          localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify({
+            type: activeSession.type,
+            start: activeSession.start,
+            updatedAt
+          }));
+        } else {
+          localStorage.removeItem(ACTIVE_SESSION_KEY);
+        }
+      } catch (_) {}
+    }
+
+    function normalizeDayTimeline(list) {
+      if (!Array.isArray(list) || list.length === 0) return [];
+      const sorted = list
+        .filter(x => x && (x.type === "study" || x.type === "rest" || x.type === "away") &&
+          typeof x.start === "number" && typeof x.end === "number" && x.end > x.start)
+        .map(x => ({ type: x.type, start: x.start, end: x.end }))
+        .sort((a, b) => a.start - b.start || a.end - b.end);
+      const merged = [];
+      for (const seg of sorted) {
+        const prev = merged.length > 0 ? merged[merged.length - 1] : null;
+        if (prev && prev.type === seg.type && seg.start <= prev.end + 1500) {
+          prev.end = Math.max(prev.end, seg.end);
+        } else if (prev && prev.type === seg.type && prev.start === seg.start && prev.end === seg.end) {
+          continue;
+        } else {
+          merged.push(seg);
+        }
+      }
+      return merged;
+    }
+
+    function pushTimelineSegmentToMap(targetMap, type, startMs, endMs) {
       if (endMs <= startMs) return;
       let cursor = startMs;
       while (cursor < endMs) {
@@ -1639,8 +1676,8 @@
         ).getTime();
         const segEnd = Math.min(endMs, nextBoundary);
         if (segEnd > cursor) {
-          if (!timelineRecords[key]) timelineRecords[key] = [];
-          const list = timelineRecords[key];
+          if (!targetMap[key]) targetMap[key] = [];
+          const list = targetMap[key];
           const prev = list.length > 0 ? list[list.length - 1] : null;
           if (prev && prev.type === type && cursor <= prev.end + 1500) {
             prev.end = Math.max(prev.end, segEnd);
@@ -1651,14 +1688,54 @@
         if (segEnd <= cursor) break;
         cursor = segEnd;
       }
+    }
+
+    function pushTimelineSegment(type, startMs, endMs) {
+      if (endMs <= startMs) return;
+      pushTimelineSegmentToMap(timelineRecords, type, startMs, endMs);
       saveTimelineRecords();
     }
 
+    // 페이지 새로고침 / 파일 교체(GitHub 업데이트) / 앱 재실행 시 직전 진행 중이던 타임라인 자동 복구
+    function recoverPendingActiveSession() {
+      try {
+        const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (
+          parsed &&
+          (parsed.type === "study" || parsed.type === "away") &&
+          typeof parsed.start === "number" &&
+          typeof parsed.updatedAt === "number" &&
+          parsed.updatedAt > parsed.start
+        ) {
+          pushTimelineSegment(parsed.type, parsed.start, parsed.updatedAt);
+        }
+        localStorage.removeItem(ACTIVE_SESSION_KEY);
+      } catch (_) {}
+    }
+    recoverPendingActiveSession();
+
+    function buildExportTimelinesSnapshot(nowMs = Date.now()) {
+      const snap = {};
+      for (const [k, arr] of Object.entries(timelineRecords)) {
+        snap[k] = arr.map(x => ({ type: x.type, start: x.start, end: x.end }));
+      }
+      if (activeSession && nowMs > activeSession.start) {
+        pushTimelineSegmentToMap(snap, activeSession.type, activeSession.start, nowMs);
+      }
+      return snap;
+    }
+
     function beginStudySession(nowMs = Date.now()) {
-      if (activeSession && activeSession.type === "study") return;
+      if (activeSession && activeSession.type === "study") {
+        saveActiveSessionCheckpoint(nowMs);
+        return;
+      }
       if (activeSession && activeSession.type === "away") {
         pushTimelineSegment("away", activeSession.start, nowMs);
         activeSession = { type: "study", start: nowMs };
+        saveActiveSessionCheckpoint(nowMs);
         return;
       }
       const key = getStudyDayKey(nowMs);
@@ -1671,6 +1748,7 @@
           list.pop();
           saveTimelineRecords();
           activeSession = { type: "study", start: last.start };
+          saveActiveSessionCheckpoint(nowMs);
           return;
         } else if (gap > REST_MERGE_MS) {
           // 1분 초과 정지 구간 -> 휴식으로 기록
@@ -1678,15 +1756,20 @@
         }
       }
       activeSession = { type: "study", start: nowMs };
+      saveActiveSessionCheckpoint(nowMs);
     }
 
     function closeActiveSession(endMs = Date.now()) {
-      if (!activeSession) return;
+      if (!activeSession) {
+        saveActiveSessionCheckpoint(endMs);
+        return;
+      }
       if (endMs > activeSession.start) {
         pushTimelineSegment(activeSession.type, activeSession.start, endMs);
       }
       activeSession = null;
       saveTimelineRecords();
+      saveActiveSessionCheckpoint(endMs);
     }
 
     function formatClockHM(ms) {
@@ -2065,6 +2148,7 @@
         }
       }
       activeSession = { type: "away", start: awayStart };
+      saveActiveSessionCheckpoint(Date.now());
 
       for (const [k, addedSec] of Object.entries(unseenAddedByDay)) {
         if (addedSec > 0 && studyRecords[k]) {
@@ -2080,15 +2164,7 @@
 
     function tickStudyTimer() {
       const now = Date.now();
-      const currentStudyDay = getStudyDayKey(now);
-
-      if (currentStudyDay !== lastObservedStudyDay) {
-        lastObservedStudyDay = currentStudyDay;
-        saveRecords();
-        syncSubjectButtons();
-        updateTodayLiveDisplay();
-        renderCalendar();
-      }
+      checkStudyDayRollover(now);
 
       const splitViewCamHold = (
         wantRunning &&
@@ -2124,6 +2200,7 @@
             if (unsavedSec >= 5) {
               unsavedSec = 0;
               saveRecords();
+              saveActiveSessionCheckpoint(now);
               if (!dimOverlay.classList.contains("show")) renderCalendar();
             }
           }
@@ -2157,6 +2234,46 @@
     let selectedDayKey = getStudyDayKey();
     let selectedWeekKey = null;
     let selectedMonthKey = `${initYear}-${pad2(initMonth)}`;
+
+    function focusCalendarOnStudyDay(dayKey) {
+      const d = keyToDate(dayKey);
+      selectedDayKey = dayKey;
+      viewYear = Math.min(MAX_YEAR, Math.max(MIN_YEAR, d.getFullYear()));
+      viewMonth = d.getMonth() + 1;
+      viewQuarter = Math.floor((viewMonth - 1) / 3) + 1;
+      selectedWeekKey = dateToKey(getMondayOf(d));
+      selectedMonthKey = `${viewYear}-${pad2(viewMonth)}`;
+    }
+
+    function checkStudyDayRollover(nowMs = Date.now()) {
+      const currentStudyDay = getStudyDayKey(nowMs);
+      if (currentStudyDay !== lastObservedStudyDay) {
+        lastObservedStudyDay = currentStudyDay;
+        // 진행 중이던 세션이 새벽 5시를 넘겼다면 이전 날 구간을 05:00까지 확정 저장
+        if (activeSession) {
+          const todayStart = keyToDate(currentStudyDay);
+          const boundaryMs = new Date(
+            todayStart.getFullYear(),
+            todayStart.getMonth(),
+            todayStart.getDate(),
+            CONFIG.DAY_START_HOUR, 0, 0, 0
+          ).getTime();
+          if (activeSession.start < boundaryMs) {
+            pushTimelineSegment(activeSession.type, activeSession.start, boundaryMs);
+            activeSession = { type: activeSession.type, start: boundaryMs };
+            saveActiveSessionCheckpoint(nowMs);
+          }
+        }
+        focusCalendarOnStudyDay(currentStudyDay);
+        saveRecords();
+        saveTimelineRecords();
+        syncSubjectButtons();
+        updateTodayLiveDisplay();
+        renderCalendar();
+        return true;
+      }
+      return false;
+    }
 
     function getMondayOf(d) {
       const dow = (d.getDay() + 6) % 7;
@@ -2427,7 +2544,14 @@
       }
     }
 
-    tabDaily.addEventListener("click", () => { calMode = "daily"; renderCalendar(); });
+    tabDaily.addEventListener("click", () => {
+      const todayKey = getStudyDayKey();
+      if (calMode === "daily" || selectedDayKey !== todayKey) {
+        focusCalendarOnStudyDay(todayKey);
+      }
+      calMode = "daily";
+      renderCalendar();
+    });
     tabWeekly.addEventListener("click", () => { calMode = "weekly"; renderCalendar(); });
     tabMonthly.addEventListener("click", () => { calMode = "monthly"; renderCalendar(); });
 
@@ -2469,13 +2593,15 @@
       setTimeout(() => { suppressNextAutoStart = false; }, 5000);
       saveRecords();
       saveSubjectRecords();
+      saveTimelineRecords();
+      saveActiveSessionCheckpoint();
       saveSettings();
       const payload = {
         version: 4,
         exportedAt: new Date().toISOString(),
         records: studyRecords,
         subjects: subjectRecords,
-        timelines: timelineRecords,
+        timelines: buildExportTimelinesSnapshot(),
         settings: {
           postureLinePct: Math.round(postureLineY * 100),
           postureEnabled,
@@ -2549,10 +2675,9 @@
           if (data.timelines && typeof data.timelines === "object") {
             for (const [k, arr] of Object.entries(data.timelines)) {
               if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(arr)) {
-                timelineRecords[k] = arr.filter(x =>
-                  x && (x.type === "study" || x.type === "rest" || x.type === "away") &&
-                  typeof x.start === "number" && typeof x.end === "number" && x.end >= x.start
-                );
+                const existing = Array.isArray(timelineRecords[k]) ? timelineRecords[k] : [];
+                const merged = normalizeDayTimeline([...existing, ...arr]);
+                if (merged.length > 0) timelineRecords[k] = merged;
               }
             }
             saveTimelineRecords();
@@ -3084,7 +3209,11 @@
         }
 
         resetViolationState();
-        beginStudySession(Date.now());
+        const startNow = Date.now();
+        const startDayKey = getStudyDayKey(startNow);
+        focusCalendarOnStudyDay(startDayKey);
+        lastObservedStudyDay = startDayKey;
+        beginStudySession(startNow);
         toggleBtn.textContent = "감지 정지";
         toggleBtn.classList.add("running");
         requestWakeLock();
@@ -3481,6 +3610,7 @@
     // App / Tab Return & Method 2 Auto-Credit (within 1 hour)
     function handleAppReturn() {
       checkQuoteRotation();
+      checkStudyDayRollover(Date.now());
 
       // 홈 화면 앱(Standalone): 감지 정지 후 다른 앱을 보다 다시 홈 화면 아이콘/앱으로 돌아오면 즉시 감지+절전+전체화면 시작
       if (!wantRunning) {
@@ -3521,6 +3651,7 @@
           }
           pushTimelineSegment("rest", leftAt, now);
           activeSession = { type: "study", start: now };
+          saveActiveSessionCheckpoint(now);
           renderCalendar();
         }
         lastTrackMs = now;
@@ -3558,6 +3689,7 @@
         saveRecords();
         saveSubjectRecords();
         saveTimelineRecords();
+        saveActiveSessionCheckpoint();
       }
     });
     window.addEventListener("blur", () => {
@@ -3575,12 +3707,14 @@
       saveRecords();
       saveSubjectRecords();
       saveTimelineRecords();
+      saveActiveSessionCheckpoint();
     });
     window.addEventListener("beforeunload", () => {
       saveSettings();
       saveRecords();
       saveSubjectRecords();
       saveTimelineRecords();
+      saveActiveSessionCheckpoint();
     });
 
     // Initialize UI
