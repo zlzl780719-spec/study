@@ -975,7 +975,8 @@
     const CONFIG = {
       GRACE_MS: 2000,               // 유예 2초
       COOLDOWN_MS: 1000,            // 재알림 1초
-      HEAD_MARGIN: 1.0,             // 머리 범위 1.0배 (100%)
+      HEAD_MARGIN: 1.0,             // 머리 세로 범위 1.0배 (100%)
+      HEAD_SIDE_EXPAND: 1.2,        // 머리 가로 양옆 1.2배씩 확장 (가로로 긴 직사각형)
       VOLUME: 1.0,                  // 알림 볼륨 100%
       FPS: 3,                       // 절전 3 FPS
       CROWN_OFFSET_RATIO: 0.35,
@@ -2784,6 +2785,7 @@
     let alertCount = 0;
     let touchStartTime = null;
     let touchCounted = false;
+    let lastTouchSeenMs = 0;
     let slouchStartTime = null;
     let slouchCounted = false;
     let lastSlouchSeenMs = 0;
@@ -2792,7 +2794,7 @@
     let lastFaceSeen = 0;
     let lastHeadTopPoint = null;
     let lastTimestamp = 0;
-    let headBox = { x: 0.22, y: 0.06, w: 0.56, h: 0.58 };
+    let headBox = { x: 0.14, y: 0.08, w: 0.72, h: 0.50 };
 
     function syncControlUi() {
       const pct = Math.round(postureLineY * 100);
@@ -2899,6 +2901,7 @@
     function resetViolationState() {
       touchStartTime = null;
       touchCounted = false;
+      lastTouchSeenMs = 0;
       slouchStartTime = null;
       slouchCounted = false;
       lastSlouchSeenMs = 0;
@@ -2945,9 +2948,9 @@
             },
             runningMode: "VIDEO",
             numHands: 2,
-            minHandDetectionConfidence: 0.45,
-            minHandPresenceConfidence: 0.45,
-            minTrackingConfidence: 0.45
+            minHandDetectionConfidence: 0.30,
+            minHandPresenceConfidence: 0.30,
+            minTrackingConfidence: 0.30
           }
         );
         faceDetector = await createWithFallback(
@@ -3255,8 +3258,9 @@
       const scale = CONFIG.HEAD_MARGIN;
       const cx = raw.x + raw.w / 2;
       const cy = raw.y + raw.h / 2;
-      const w = Math.min(0.95, raw.w * 1.45 * scale);
-      const h = Math.min(0.95, raw.h * 1.65 * scale);
+      // 가로로 긴 직사각형: 중심 기준 좌우 각각 1.2배씩 확장 (총 가로 2.4배, 세로 1.6배)
+      const w = Math.min(0.96, raw.w * (CONFIG.HEAD_SIDE_EXPAND * 2) * scale);
+      const h = Math.min(0.95, raw.h * 1.60 * scale);
       const x = Math.max(0, Math.min(1 - w, cx - w / 2));
       const y = Math.max(0, Math.min(1 - h, cy - h * 0.62));
       return { x, y, w, h };
@@ -3372,18 +3376,25 @@
           return;
         }
 
-        let touching = false;
+        let touchingNow = false;
         for (const lmList of hands) {
           for (const pt of lmList) {
             if (
               pt.x >= headBox.x && pt.x <= headBox.x + headBox.w &&
               pt.y >= headBox.y && pt.y <= headBox.y + headBox.h
             ) {
-              touching = true;
+              touchingNow = true;
               break;
             }
           }
-          if (touching) break;
+          if (touchingNow) break;
+        }
+        let touching = touchingNow;
+        if (touchingNow) {
+          lastTouchSeenMs = nowMs;
+        } else if (touchStartTime && (nowMs - lastTouchSeenMs) < 850) {
+          // 머리카락에 손이 가려 1~2프레임 놓쳐도 2초 유예 타이머가 초기화되지 않도록 보정
+          touching = true;
         }
 
         let slouching = false;
