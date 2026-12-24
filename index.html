@@ -955,8 +955,10 @@
       </div><!-- /.cal-split -->
 
       <div class="backup-row">
-        <button id="exportBtn" class="mini-btn" type="button">기록 백업</button>
-        <button id="importBtn" class="mini-btn" type="button">기록 복원</button>
+        <button id="copyBackupBtn" class="mini-btn" type="button">기록 복사</button>
+        <button id="pasteBackupBtn" class="mini-btn" type="button">붙여넣기</button>
+        <button id="exportBtn" class="mini-btn" type="button">파일 백업</button>
+        <button id="importBtn" class="mini-btn" type="button">파일 복원</button>
         <input id="importInput" type="file" accept=".json,application/json" class="hidden" />
       </div>
     </section>
@@ -985,6 +987,15 @@
       FPS_ACTIVE: 6,                // 손/감지 활성 시 6 FPS (빠른 포착)
       FPS_AWAY: 1.5,                // 자리비움 중 초절전 1.5 FPS
       CROWN_OFFSET_RATIO: 0.35,
+      WORK_W: 96,                   // 근접 움직임·피부색 분석용 경량 해상도
+      WORK_H: 72,
+      WIGGLE_DIFF_TH: 30,           // 픽셀 변화량(꾸물거림) 임계값
+      WIGGLE_MIN_PIXELS: 10,        // 최초 감지 최소 피부-움직임 픽셀 수
+      WIGGLE_KEEP_PIXELS: 7,        // 감지 유지 중 최소 피부-움직임 픽셀 수
+      WIGGLE_HOLD_MS: 4500,         // 꾸물거린 뒤 손 멈춰 있어도 유지되는 시간
+      GRAY_CHROMA_MIN: 22,          // 회색(무채색) 차단 최소 채도 차
+      GRAY_SAT_MIN: 0.15,           // 회색(무채색) 차단 최소 채도 비율
+      GRAY_CBCR_DIST_MIN: 11,       // YCbCr 중립 회색(128,128) 최소 거리
       DAY_START_HOUR: 5,            // 05:00 ~ 익일 04:59:59 = 하루 기준
       HOLD_POP_MS: 1000,            // 과목 버튼 1초 꾹 누르기
       RETURN_AUTO_CREDIT_MS: 60 * 60 * 1000 // 방법2: 나갔다 1시간 이내 복귀 시 자동 합산
@@ -1166,6 +1177,8 @@
     const tlSub = document.getElementById("tlSub");
     const tlSummary = document.getElementById("tlSummary");
     const tlList = document.getElementById("tlList");
+    const copyBackupBtn = document.getElementById("copyBackupBtn");
+    const pasteBackupBtn = document.getElementById("pasteBackupBtn");
     const exportBtn = document.getElementById("exportBtn");
     const importBtn = document.getElementById("importBtn");
     const importInput = document.getElementById("importInput");
@@ -1583,7 +1596,120 @@
     let videoHidden = saved.videoHidden;
     let awayPauseMin = saved.awayPauseMin;
 
-    function saveSettings() {
+    // =========================================
+    // IndexedDB Dual-Mirror Persistence (iPadOS Home Screen App Protection)
+    // =========================================
+    const IDB_NAME = "study_focus_tracker_db_v1";
+    const IDB_STORE = "kv";
+    let idbSyncTimer = null;
+
+    if (navigator.storage && typeof navigator.storage.persist === "function") {
+      navigator.storage.persist().catch(() => {});
+    }
+
+    function openMirrorDB() {
+      return new Promise((resolve, reject) => {
+        if (!("indexedDB" in window)) return reject(new Error("no idb"));
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function writeMirrorToIDBNow() {
+      try {
+        const db = await openMirrorDB();
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        const store = tx.objectStore(IDB_STORE);
+        store.put({
+          savedAt: Date.now(),
+          records: studyRecords,
+          subjects: subjectRecords,
+          timelines: buildExportTimelinesSnapshot(),
+          settings: {
+            postureLinePct: Math.round(postureLineY * 100),
+            postureEnabled,
+            autoResumeEnabled,
+            videoHidden,
+            awayPauseMin
+          }
+        }, "snapshot");
+      } catch (_) {}
+    }
+
+    function scheduleIDBMirror(delayMs = 1500) {
+      if (idbSyncTimer) return;
+      idbSyncTimer = setTimeout(() => {
+        idbSyncTimer = null;
+        writeMirrorToIDBNow();
+      }, delayMs);
+    }
+
+    async function restoreMissingFromIDB() {
+      try {
+        const db = await openMirrorDB();
+        const data = await new Promise((resolve) => {
+          const tx = db.transaction(IDB_STORE, "readonly");
+          const req = tx.objectStore(IDB_STORE).get("snapshot");
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+        if (!data || typeof data !== "object") return;
+        let changed = false;
+
+        if (data.records && typeof data.records === "object") {
+          for (const [k, v] of Object.entries(data.records)) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === "number" && v > (studyRecords[k] || 0)) {
+              studyRecords[k] = Math.floor(v);
+              changed = true;
+            }
+          }
+        }
+        if (data.subjects && typeof data.subjects === "object") {
+          const validIds = new Set(SUBJECTS.map(s => s.id));
+          for (const [k, obj] of Object.entries(data.subjects)) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(k) && obj && typeof obj === "object") {
+              if (!subjectRecords[k]) subjectRecords[k] = {};
+              for (const id of validIds) {
+                if (subjectRecords[k][id] === undefined && typeof obj[id] === "number" && obj[id] >= 0 && obj[id] < 100) {
+                  subjectRecords[k][id] = Math.floor(obj[id]);
+                  changed = true;
+                }
+              }
+            }
+          }
+        }
+        if (data.timelines && typeof data.timelines === "object") {
+          for (const [k, arr] of Object.entries(data.timelines)) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(arr) && arr.length > 0) {
+              const existing = Array.isArray(timelineRecords[k]) ? timelineRecords[k] : [];
+              const merged = normalizeDayTimeline([...existing, ...arr]);
+              if (merged.length > existing.length || JSON.stringify(merged) !== JSON.stringify(existing)) {
+                timelineRecords[k] = merged;
+                changed = true;
+              }
+            }
+          }
+        }
+
+        if (changed) {
+          saveRecords(true);
+          saveSubjectRecords(true);
+          saveTimelineRecords(true);
+          syncSubjectButtons();
+          updateTodayLiveDisplay();
+          renderCalendar();
+        }
+      } catch (_) {}
+    }
+
+    function saveSettings(skipMirror = false) {
       try {
         localStorage.setItem(SETTINGS_KEY, JSON.stringify({
           postureLinePct: Math.round(postureLineY * 100),
@@ -1593,14 +1719,17 @@
           awayPauseMin
         }));
       } catch (_) {}
+      if (!skipMirror) scheduleIDBMirror();
     }
 
-    function saveRecords() {
+    function saveRecords(skipMirror = false) {
       try { localStorage.setItem(RECORDS_KEY, JSON.stringify(studyRecords)); } catch (_) {}
+      if (!skipMirror) scheduleIDBMirror();
     }
 
-    function saveSubjectRecords() {
+    function saveSubjectRecords(skipMirror = false) {
       try { localStorage.setItem(SUBJECTS_KEY, JSON.stringify(subjectRecords)); } catch (_) {}
+      if (!skipMirror) scheduleIDBMirror();
     }
 
     function loadTimelineRecords() {
@@ -1628,18 +1757,21 @@
     let timelineRecords = loadTimelineRecords(); // { "YYYY-MM-DD": [{type, start, end}] }
     let activeSession = null; // { type: "study"|"away", start: ms }
 
-    function saveTimelineRecords() {
+    function saveTimelineRecords(skipMirror = false) {
       try { localStorage.setItem(TIMELINE_KEY, JSON.stringify(timelineRecords)); } catch (_) {}
+      if (!skipMirror) scheduleIDBMirror();
     }
 
-    function saveActiveSessionCheckpoint(nowMs = Date.now()) {
+    function saveActiveSessionCheckpoint(nowMs = Date.now(), hiddenAtMs = null, isRunning = true) {
       try {
         if (activeSession && typeof activeSession.start === "number") {
           const updatedAt = Math.max(nowMs, activeSession.start);
           localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify({
             type: activeSession.type,
             start: activeSession.start,
-            updatedAt
+            updatedAt,
+            hiddenAt: typeof hiddenAtMs === "number" ? hiddenAtMs : null,
+            wantRunning: !!isRunning
           }));
         } else {
           localStorage.removeItem(ACTIVE_SESSION_KEY);
@@ -1702,20 +1834,36 @@
       saveTimelineRecords();
     }
 
-    // 페이지 새로고침 / 파일 교체(GitHub 업데이트) / 앱 재실행 시 직전 진행 중이던 타임라인 자동 복구
+    // 페이지 새로고침 / 파일 교체 / 홈 화면 앱 백그라운드 재실행 시 직전 타임라인 + 1시간 이내 이탈 시간 자동 복구
     function recoverPendingActiveSession() {
       try {
         const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
         if (!raw) return;
         const parsed = JSON.parse(raw);
+        const now = Date.now();
         if (
           parsed &&
           (parsed.type === "study" || parsed.type === "away") &&
           typeof parsed.start === "number" &&
-          typeof parsed.updatedAt === "number" &&
-          parsed.updatedAt > parsed.start
+          typeof parsed.updatedAt === "number"
         ) {
-          pushTimelineSegment(parsed.type, parsed.start, parsed.updatedAt);
+          const baseEnd = Math.max(parsed.start, parsed.updatedAt);
+          if (
+            parsed.type === "study" &&
+            parsed.wantRunning &&
+            typeof parsed.hiddenAt === "number" &&
+            now > parsed.hiddenAt &&
+            (now - parsed.hiddenAt) <= CONFIG.RETURN_AUTO_CREDIT_MS
+          ) {
+            // 홈 화면 앱이 백그라운드에서 종료됐다 1시간 이내 복귀 -> 이탈 시간 자동 합산 + 타임라인 연속 유지
+            addIntervalToRecords(parsed.hiddenAt, now);
+            saveRecords(true);
+            pushTimelineSegment("study", parsed.start, now);
+          } else if (baseEnd > parsed.start) {
+            pushTimelineSegment(parsed.type, parsed.start, baseEnd);
+          } else if (now > parsed.start && (now - parsed.start) <= 10000) {
+            pushTimelineSegment(parsed.type, parsed.start, now);
+          }
         }
         localStorage.removeItem(ACTIVE_SESSION_KEY);
       } catch (_) {}
@@ -2203,10 +2351,11 @@
 
             updateTodayLiveDisplay();
 
+            // 매 초 즉시 localStorage에 기록해 iPadOS 홈 화면 앱이 강제 종료되어도 기록/타임라인 손실 방지
+            saveRecords();
+            saveActiveSessionCheckpoint(now, null, wantRunning);
             if (unsavedSec >= 5) {
               unsavedSec = 0;
-              saveRecords();
-              saveActiveSessionCheckpoint(now);
               if (!dimOverlay.classList.contains("show")) renderCalendar();
             }
           }
@@ -2593,16 +2742,14 @@
       renderCalendar();
     });
 
-    // Backup & Restore JSON
-    exportBtn.addEventListener("click", () => {
-      suppressNextAutoStart = true;
-      setTimeout(() => { suppressNextAutoStart = false; }, 5000);
+    // Backup & Restore (Clipboard Copy/Paste + File JSON)
+    function buildBackupPayload() {
       saveRecords();
       saveSubjectRecords();
       saveTimelineRecords();
-      saveActiveSessionCheckpoint();
+      saveActiveSessionCheckpoint(Date.now(), null, wantRunning);
       saveSettings();
-      const payload = {
+      return {
         version: 4,
         exportedAt: new Date().toISOString(),
         records: studyRecords,
@@ -2616,6 +2763,115 @@
           awayPauseMin
         }
       };
+    }
+
+    function applyImportedBackupString(rawText) {
+      const data = JSON.parse(String(rawText || "").trim() || "{}");
+      const incoming = data.records || data;
+      if (!incoming || typeof incoming !== "object") throw new Error("올바른 백업 데이터가 아닙니다.");
+      let count = 0;
+      for (const [k, v] of Object.entries(incoming)) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === "number" && v >= 0) {
+          studyRecords[k] = Math.max(studyRecords[k] || 0, Math.floor(v));
+          count++;
+        }
+      }
+      if (data.subjects && typeof data.subjects === "object") {
+        const validIds = new Set(SUBJECTS.map(s => s.id));
+        for (const [k, obj] of Object.entries(data.subjects)) {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(k) && obj && typeof obj === "object") {
+            if (!subjectRecords[k]) subjectRecords[k] = {};
+            let fallback = 0;
+            for (const id of validIds) {
+              if (typeof obj[id] === "number" && obj[id] >= 0 && obj[id] < 100) {
+                subjectRecords[k][id] = Math.floor(obj[id]);
+              } else if (obj[id] === true) {
+                subjectRecords[k][id] = (fallback++ * 17) % 100;
+              }
+            }
+          }
+        }
+        saveSubjectRecords();
+        syncSubjectButtons();
+      }
+      if (data.settings && typeof data.settings === "object") {
+        const s = data.settings;
+        if (typeof s.postureLinePct === "number") postureLineY = clampLinePct(s.postureLinePct) / 100;
+        if (typeof s.postureEnabled === "boolean") postureEnabled = s.postureEnabled;
+        if (typeof s.autoResumeEnabled === "boolean") autoResumeEnabled = s.autoResumeEnabled;
+        if (typeof s.videoHidden === "boolean") videoHidden = s.videoHidden;
+        if (s.awayPauseMin !== undefined) awayPauseMin = sanitizeAwayMin(s.awayPauseMin);
+        syncControlUi();
+        saveSettings();
+      }
+      let tlDays = 0;
+      if (data.timelines && typeof data.timelines === "object") {
+        for (const [k, arr] of Object.entries(data.timelines)) {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(arr)) {
+            const existing = Array.isArray(timelineRecords[k]) ? timelineRecords[k] : [];
+            const merged = normalizeDayTimeline([...existing, ...arr]);
+            if (merged.length > 0) {
+              timelineRecords[k] = merged;
+              tlDays++;
+            }
+          }
+        }
+        saveTimelineRecords();
+      }
+      saveRecords();
+      writeMirrorToIDBNow();
+      updateTodayLiveDisplay();
+      renderCalendar();
+      alert(`기록 복원 완료 (일간 ${count}일 · 타임라인 ${tlDays}일 반영됨)`);
+    }
+
+    copyBackupBtn.addEventListener("click", async () => {
+      const jsonStr = JSON.stringify(buildBackupPayload());
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(jsonStr);
+          alert("기록을 복사했습니다!\n홈 화면 앱에서 [붙여넣기] 버튼을 누르면 전날 시간과 타임라인이 그대로 옮겨집니다.");
+          return;
+        }
+      } catch (_) {}
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = jsonStr;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+        alert("기록을 복사했습니다!\n홈 화면 앱에서 [붙여넣기] 버튼을 눌러주세요.");
+      } catch (_) {
+        window.prompt("아래 내용을 전체 선택해 복사한 뒤 홈 화면 앱 [붙여넣기]에 넣어주세요:", jsonStr);
+      }
+    });
+
+    pasteBackupBtn.addEventListener("click", async () => {
+      let text = "";
+      try {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          text = await navigator.clipboard.readText();
+        }
+      } catch (_) {}
+      if (!text || !text.trim().startsWith("{")) {
+        text = window.prompt("사파리에서 [기록 복사]한 내용을 여기에 붙여넣으세요:") || "";
+      }
+      if (!text.trim()) return;
+      try {
+        applyImportedBackupString(text);
+      } catch (err) {
+        alert("붙여넣기 복원 실패: " + (err.message || err));
+      }
+    });
+
+    exportBtn.addEventListener("click", () => {
+      suppressNextAutoStart = true;
+      setTimeout(() => { suppressNextAutoStart = false; }, 5000);
+      const payload = buildBackupPayload();
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -2640,58 +2896,7 @@
       const reader = new FileReader();
       reader.onload = () => {
         try {
-          const data = JSON.parse(String(reader.result || "{}"));
-          const incoming = data.records || data;
-          if (!incoming || typeof incoming !== "object") throw new Error("올바른 백업 파일이 아닙니다.");
-          let count = 0;
-          for (const [k, v] of Object.entries(incoming)) {
-            if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === "number" && v >= 0) {
-              studyRecords[k] = Math.max(studyRecords[k] || 0, Math.floor(v));
-              count++;
-            }
-          }
-          if (data.subjects && typeof data.subjects === "object") {
-            const validIds = new Set(SUBJECTS.map(s => s.id));
-            for (const [k, obj] of Object.entries(data.subjects)) {
-              if (/^\d{4}-\d{2}-\d{2}$/.test(k) && obj && typeof obj === "object") {
-                if (!subjectRecords[k]) subjectRecords[k] = {};
-                let fallback = 0;
-                for (const id of validIds) {
-                  if (typeof obj[id] === "number" && obj[id] >= 0 && obj[id] < 100) {
-                    subjectRecords[k][id] = Math.floor(obj[id]);
-                  } else if (obj[id] === true) {
-                    subjectRecords[k][id] = (fallback++ * 17) % 100;
-                  }
-                }
-              }
-            }
-            saveSubjectRecords();
-            syncSubjectButtons();
-          }
-          if (data.settings && typeof data.settings === "object") {
-            const s = data.settings;
-            if (typeof s.postureLinePct === "number") postureLineY = clampLinePct(s.postureLinePct) / 100;
-            if (typeof s.postureEnabled === "boolean") postureEnabled = s.postureEnabled;
-            if (typeof s.autoResumeEnabled === "boolean") autoResumeEnabled = s.autoResumeEnabled;
-            if (typeof s.videoHidden === "boolean") videoHidden = s.videoHidden;
-            if (s.awayPauseMin !== undefined) awayPauseMin = sanitizeAwayMin(s.awayPauseMin);
-            syncControlUi();
-            saveSettings();
-          }
-          if (data.timelines && typeof data.timelines === "object") {
-            for (const [k, arr] of Object.entries(data.timelines)) {
-              if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(arr)) {
-                const existing = Array.isArray(timelineRecords[k]) ? timelineRecords[k] : [];
-                const merged = normalizeDayTimeline([...existing, ...arr]);
-                if (merged.length > 0) timelineRecords[k] = merged;
-              }
-            }
-            saveTimelineRecords();
-          }
-          saveRecords();
-          updateTodayLiveDisplay();
-          renderCalendar();
-          alert(`기록 복원 완료 (${count}일 반영됨)`);
+          applyImportedBackupString(String(reader.result || "{}"));
         } catch (err) {
           alert("복원 실패: " + (err.message || err));
         }
@@ -2846,9 +3051,254 @@
     let currentFps = CONFIG.FPS_IDLE;
 
     let lastFaceSeen = 0;
+    let lastRawFace = null;
+    let prevFaceCenter = null;
     let lastHeadTopPoint = null;
     let lastTimestamp = 0;
     let headBox = { x: 0.17, y: 0.04, w: 0.66, h: 0.56 };
+
+    // =========================================
+    // Close-up Skin-Tone Wiggle Detector (Strict Gray Rejection)
+    // =========================================
+    const WORK_W = CONFIG.WORK_W;
+    const WORK_H = CONFIG.WORK_H;
+    const CELL_SIZE = 8;
+    const GRID_COLS = Math.ceil(WORK_W / CELL_SIZE);
+    const GRID_ROWS = Math.ceil(WORK_H / CELL_SIZE);
+    const GRID_LEN = GRID_COLS * GRID_ROWS;
+
+    const workCanvas = document.createElement("canvas");
+    workCanvas.width = WORK_W;
+    workCanvas.height = WORK_H;
+    const workCtx = workCanvas.getContext("2d", { willReadFrequently: true });
+
+    let prevWorkData = null;
+    const bgSkinWeight = new Float32Array(GRID_LEN);
+    const skinProfile = { cb: 110, cr: 147, ready: false };
+    let lastWiggleMs = 0;
+    let lastWiggleCells = new Set();
+    let lastWiggleMarkers = [];
+
+    function resetCloseUpDetector() {
+      prevWorkData = null;
+      prevFaceCenter = null;
+      bgSkinWeight.fill(0);
+      lastWiggleMs = 0;
+      lastWiggleCells.clear();
+      lastWiggleMarkers = [];
+    }
+
+    // 회색·무채색(검정/진회색/회색/연회색/흰색) 엄격 차단 + 피부색 판별
+    function isGrayOrAchromatic(r, g, b) {
+      const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      if (maxC < 45 || minC > 235) return true;
+      const chroma = maxC - minC;
+      if (chroma < CONFIG.GRAY_CHROMA_MIN) return true;
+      if ((chroma / maxC) < CONFIG.GRAY_SAT_MIN) return true;
+      const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+      const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+      const dCb = cb - 128;
+      const dCr = cr - 128;
+      if ((dCb * dCb + dCr * dCr) < (CONFIG.GRAY_CBCR_DIST_MIN * CONFIG.GRAY_CBCR_DIST_MIN)) {
+        return true;
+      }
+      return false;
+    }
+
+    function isSkinNonGray(r, g, b) {
+      if (isGrayOrAchromatic(r, g, b)) return false;
+      // 피부색은 항상 R이 B보다 뚜렷하게 높고 따뜻한 톤을 띰 (회색·청회색·초록·파랑 원천 차단)
+      if (r <= b + 14 || r < g - 4) return false;
+      const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+      const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+      if (cb < 75 || cb > 126 || cr < 133 || cr > 178) return false;
+      if (skinProfile.ready) {
+        if (Math.abs(cb - skinProfile.cb) > 22 || Math.abs(cr - skinProfile.cr) > 24) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function calibrateSkinFromFace(data, rawFace) {
+      if (!rawFace) return;
+      const x0 = Math.max(0, Math.floor((rawFace.x + rawFace.w * 0.25) * WORK_W));
+      const x1 = Math.min(WORK_W - 1, Math.ceil((rawFace.x + rawFace.w * 0.75) * WORK_W));
+      const y0 = Math.max(0, Math.floor((rawFace.y + rawFace.h * 0.28) * WORK_H));
+      const y1 = Math.min(WORK_H - 1, Math.ceil((rawFace.y + rawFace.h * 0.68) * WORK_H));
+      let sumCb = 0, sumCr = 0, cnt = 0;
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const i = (y * WORK_W + x) * 4;
+          const r = data[i], g = data[i + 1], b = data[i + 2];
+          if (isGrayOrAchromatic(r, g, b)) continue;
+          if (r <= b + 14 || r < g - 4) continue;
+          const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+          const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+          if (cb >= 77 && cb <= 125 && cr >= 134 && cr <= 176) {
+            sumCb += cb;
+            sumCr += cr;
+            cnt++;
+          }
+        }
+      }
+      if (cnt >= 12) {
+        const avgCb = sumCb / cnt;
+        const avgCr = sumCr / cnt;
+        if (!skinProfile.ready) {
+          skinProfile.cb = avgCb;
+          skinProfile.cr = avgCr;
+          skinProfile.ready = true;
+        } else {
+          skinProfile.cb = skinProfile.cb * 0.85 + avgCb * 0.15;
+          skinProfile.cr = skinProfile.cr * 0.85 + avgCr * 0.15;
+        }
+      }
+    }
+
+    function detectCloseUpSkinWiggle(currData, rawFace, box, headShift, mpHandsCount, nowMs) {
+      lastWiggleMarkers = [];
+      if (!prevWorkData || !rawFace) return false;
+
+      const gx0 = Math.max(0, Math.floor(box.x * WORK_W));
+      const gx1 = Math.min(WORK_W - 1, Math.ceil((box.x + box.w) * WORK_W));
+      const gy0 = Math.max(0, Math.floor(box.y * WORK_H));
+      const gy1 = Math.min(WORK_H - 1, Math.ceil((box.y + box.h) * WORK_H));
+
+      // 얼굴 중심부(눈·코·볼·입) 및 턱 아래 목 영역은 제외하여 고개 움직임 오감지 방지
+      const fcx = rawFace.x + rawFace.w * 0.5;
+      const fcy = rawFace.y + rawFace.h * 0.56;
+      const frx = Math.max(0.03, rawFace.w * 0.52);
+      const fry = Math.max(0.03, rawFace.h * 0.50);
+      const neckTopY = rawFace.y + rawFace.h * 0.88;
+      const neckHalfW = rawFace.w * 0.58;
+
+      const cellSkin = new Uint16Array(GRID_LEN);
+      const cellWiggle = new Uint16Array(GRID_LEN);
+      let totalWiggle = 0;
+
+      for (let y = gy0; y <= gy1; y++) {
+        const ny = (y + 0.5) / WORK_H;
+        const dyOval = (ny - fcy) / fry;
+        const dyOvalSq = dyOval * dyOval;
+        const rowOff = y * WORK_W;
+        const cellRow = (y >> 3) * GRID_COLS;
+
+        for (let x = gx0; x <= gx1; x++) {
+          const nx = (x + 0.5) / WORK_W;
+          // 얼굴 본체 제외 (이마 위 헤어라인/정수리/옆머리는 감시 유지)
+          const dxOval = (nx - fcx) / frx;
+          if (dxOval * dxOval + dyOvalSq <= 1.0) continue;
+          // 턱 아래 목 영역 제외
+          if (ny > neckTopY && Math.abs(nx - fcx) < neckHalfW) continue;
+
+          const idx = (rowOff + x) * 4;
+          const r = currData[idx];
+          const g = currData[idx + 1];
+          const b = currData[idx + 2];
+
+          // 회색·무채색·비피부색은 여기서 즉시 제외
+          if (!isSkinNonGray(r, g, b)) continue;
+
+          const cIdx = cellRow + (x >> 3);
+          cellSkin[cIdx]++;
+
+          const pr = prevWorkData[idx];
+          const pg = prevWorkData[idx + 1];
+          const pb = prevWorkData[idx + 2];
+          const diff = Math.abs(r - pr) + Math.abs(g - pg) + Math.abs(b - pb);
+
+          if (diff >= CONFIG.WIGGLE_DIFF_TH) {
+            // 회색 물체가 정적 배경(나무벽 등)을 지나가며 배경이 드러나는 오감지 방지
+            if (bgSkinWeight[cIdx] >= 0.45 && isGrayOrAchromatic(pr, pg, pb)) continue;
+            cellWiggle[cIdx]++;
+            totalWiggle++;
+          }
+        }
+      }
+
+      // 손이 없고 정지된 배경 피부색(나무벽/베이지벽 등)을 천천히 학습해 제외
+      if (mpHandsCount === 0 && headShift < 0.015 && totalWiggle < 6) {
+        for (let c = 0; c < GRID_LEN; c++) {
+          if (cellSkin[c] >= 10 && cellWiggle[c] === 0) {
+            bgSkinWeight[c] = Math.min(1, bgSkinWeight[c] + 0.04);
+          } else if (cellSkin[c] < 3) {
+            bgSkinWeight[c] = Math.max(0, bgSkinWeight[c] - 0.02);
+          }
+        }
+      }
+
+      // 고개 자체가 크게 흔들린 프레임은 단순 고개 움직임으로 보고 스킵
+      const headStable = headShift < 0.028;
+      let maxCellWiggle = 0;
+      let validWiggleTotal = 0;
+      const activeCells = [];
+
+      for (let c = 0; c < GRID_LEN; c++) {
+        if (cellWiggle[c] >= 3 && bgSkinWeight[c] < 0.5) {
+          validWiggleTotal += cellWiggle[c];
+          if (cellWiggle[c] > maxCellWiggle) maxCellWiggle = cellWiggle[c];
+          activeCells.push(c);
+        }
+      }
+
+      const minNeeded = (touchState.active || (nowMs - lastWiggleMs) <= CONFIG.WIGGLE_HOLD_MS)
+        ? CONFIG.WIGGLE_KEEP_PIXELS
+        : CONFIG.WIGGLE_MIN_PIXELS;
+
+      const wiggleDetected = headStable && validWiggleTotal >= minNeeded && maxCellWiggle >= 3;
+
+      if (wiggleDetected) {
+        lastWiggleMs = nowMs;
+        lastWiggleCells.clear();
+        for (const c of activeCells) {
+          const cx = c % GRID_COLS;
+          const cy = Math.floor(c / GRID_COLS);
+          lastWiggleMarkers.push({
+            x: ((cx + 0.5) * CELL_SIZE) / WORK_W,
+            y: ((cy + 0.5) * CELL_SIZE) / WORK_H
+          });
+          for (let oy = -1; oy <= 1; oy++) {
+            for (let ox = -1; ox <= 1; ox++) {
+              const nx = cx + ox, ny = cy + oy;
+              if (nx >= 0 && nx < GRID_COLS && ny >= 0 && ny < GRID_ROWS) {
+                lastWiggleCells.add(ny * GRID_COLS + nx);
+              }
+            }
+          }
+        }
+        return true;
+      }
+
+      // 직전 꾸물거린 위치에 비회색 피부 덩어리(손)가 계속 머물러 있으면 감지 유지
+      if ((nowMs - lastWiggleMs) <= CONFIG.WIGGLE_HOLD_MS && lastWiggleCells.size > 0) {
+        let heldSkin = 0;
+        let microWiggle = 0;
+        for (const c of lastWiggleCells) {
+          if (bgSkinWeight[c] < 0.45) {
+            heldSkin += cellSkin[c];
+            microWiggle += cellWiggle[c];
+            if (cellSkin[c] >= 8) {
+              const cx = c % GRID_COLS;
+              const cy = Math.floor(c / GRID_COLS);
+              lastWiggleMarkers.push({
+                x: ((cx + 0.5) * CELL_SIZE) / WORK_W,
+                y: ((cy + 0.5) * CELL_SIZE) / WORK_H
+              });
+            }
+          }
+        }
+        if (heldSkin >= 16) {
+          if (headStable && microWiggle >= 4) {
+            lastWiggleMs = nowMs;
+          }
+          return true;
+        }
+      }
+
+      return false;
+    }
 
     function syncControlUi() {
       const pct = Math.round(postureLineY * 100);
@@ -2956,6 +3406,9 @@
       resetTracker(touchState);
       resetTracker(slouchState);
       lastSlouchSeenMs = 0;
+      lastWiggleMs = 0;
+      lastWiggleCells.clear();
+      lastWiggleMarkers = [];
       currentFps = CONFIG.FPS_IDLE;
     }
 
@@ -3032,6 +3485,7 @@
       lastTrackMs = null;
       clearAwayState();
       resetViolationState();
+      resetCloseUpDetector();
       if (stream) {
         stream.getTracks().forEach(t => {
           t.onended = null;
@@ -3115,7 +3569,7 @@
       let lastErr = null;
       const tries = [
         {
-          video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 10 } },
+          video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 10 } },
           audio: false
         },
         { video: true, audio: false }
@@ -3291,6 +3745,7 @@
       splitCamWaitStartMs = null;
       closeActiveSession(Date.now());
       saveRecords();
+      writeMirrorToIDBNow();
       stopRecoveryPolling();
       if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; }
       cleanupStreamOnly();
@@ -3384,6 +3839,7 @@
         const nowMs = Date.now();
         let faceFound = false;
 
+        let headShift = 0;
         const faceRes = faceDetector.detectForVideo(video, ts);
         if (faceRes.detections && faceRes.detections.length > 0) {
           const b = faceRes.detections[0].boundingBox;
@@ -3393,6 +3849,13 @@
             w: b.width / vw,
             h: b.height / vh
           };
+          const fcx = rawFace.x + rawFace.w * 0.5;
+          const fcy = rawFace.y + rawFace.h * 0.5;
+          if (prevFaceCenter) {
+            headShift = Math.hypot(fcx - prevFaceCenter.x, fcy - prevFaceCenter.y);
+          }
+          prevFaceCenter = { x: fcx, y: fcy };
+          lastRawFace = rawFace;
           headBox = getExpandedHeadBox(rawFace);
           lastHeadTopPoint = {
             x: rawFace.x + rawFace.w * 0.5,
@@ -3405,7 +3868,30 @@
         const handRes = handLandmarker.detectForVideo(video, ts);
         const hands = handRes.landmarks || [];
 
-        const personPresent = faceFound || hands.length > 0;
+        // 근접 프레임 캡처 (96x72 초경량 분석)
+        let currWorkData = null;
+        try {
+          workCtx.drawImage(video, 0, 0, WORK_W, WORK_H);
+          currWorkData = workCtx.getImageData(0, 0, WORK_W, WORK_H).data;
+        } catch (_) {}
+
+        if (currWorkData && faceFound && headShift < 0.025 && hands.length === 0 && !touchState.active) {
+          calibrateSkinFromFace(currWorkData, lastRawFace);
+        }
+
+        let closeUpWiggle = false;
+        if (currWorkData && lastRawFace && (faceFound || (nowMs - lastFaceSeen) < 15000)) {
+          closeUpWiggle = detectCloseUpSkinWiggle(currWorkData, lastRawFace, headBox, headShift, hands.length, nowMs);
+        }
+        if (currWorkData) {
+          if (!prevWorkData || prevWorkData.length !== currWorkData.length) {
+            prevWorkData = new Uint8ClampedArray(currWorkData);
+          } else {
+            prevWorkData.set(currWorkData);
+          }
+        }
+
+        const personPresent = faceFound || hands.length > 0 || (closeUpWiggle && (nowMs - lastFaceSeen) < 15000);
         if (personPresent) {
           lastPresenceMs = nowMs;
           unseenAddedByDay = {};
@@ -3435,20 +3921,20 @@
           return;
         }
 
-        let touchingNow = false;
+        let mpTouching = false;
         for (const lmList of hands) {
           for (const pt of lmList) {
             if (
               pt.x >= headBox.x && pt.x <= headBox.x + headBox.w &&
               pt.y >= headBox.y && pt.y <= headBox.y + headBox.h
             ) {
-              touchingNow = true;
+              mpTouching = true;
               break;
             }
           }
-          if (touchingNow) break;
+          if (mpTouching) break;
         }
-        const touching = touchingNow;
+        const touching = mpTouching || closeUpWiggle;
 
         let slouching = false;
         if (postureEnabled) {
@@ -3572,6 +4058,14 @@
               const pt = lmList[i];
               ctx.beginPath();
               ctx.arc(pt.x * vw, pt.y * vh, 4, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          if (lastWiggleMarkers.length > 0) {
+            ctx.fillStyle = "rgba(251, 113, 133, 0.88)";
+            for (const mk of lastWiggleMarkers) {
+              ctx.beginPath();
+              ctx.arc(mk.x * vw, mk.y * vh, 5, 0, Math.PI * 2);
               ctx.fill();
             }
           }
@@ -3736,6 +4230,7 @@
         }
         lastTrackMs = now;
         clearAwayState();
+        saveActiveSessionCheckpoint(now, null, wantRunning);
       }
 
       if (wasAway) {
@@ -3752,6 +4247,16 @@
       }
     }
 
+    function flushAllStateOnLeave() {
+      const now = Date.now();
+      saveSettings(true);
+      saveRecords(true);
+      saveSubjectRecords(true);
+      saveTimelineRecords(true);
+      saveActiveSessionCheckpoint(now, wantRunning && !isAwayPaused ? (hiddenStartMs || now) : null, wantRunning);
+      writeMirrorToIDBNow();
+    }
+
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
         handleAppReturn();
@@ -3765,11 +4270,7 @@
         } else if (isStandaloneApp() && !suppressNextAutoStart) {
           leftWhileStopped = true;
         }
-        saveSettings();
-        saveRecords();
-        saveSubjectRecords();
-        saveTimelineRecords();
-        saveActiveSessionCheckpoint();
+        flushAllStateOnLeave();
       }
     });
     window.addEventListener("blur", () => {
@@ -3779,30 +4280,22 @@
     });
     window.addEventListener("focus", handleAppReturn);
     window.addEventListener("pageshow", handleAppReturn);
+    document.addEventListener("freeze", flushAllStateOnLeave);
     window.addEventListener("pagehide", () => {
       if (!wantRunning && isStandaloneApp() && !suppressNextAutoStart) {
         leftWhileStopped = true;
       }
-      saveSettings();
-      saveRecords();
-      saveSubjectRecords();
-      saveTimelineRecords();
-      saveActiveSessionCheckpoint();
+      flushAllStateOnLeave();
     });
-    window.addEventListener("beforeunload", () => {
-      saveSettings();
-      saveRecords();
-      saveSubjectRecords();
-      saveTimelineRecords();
-      saveActiveSessionCheckpoint();
-    });
+    window.addEventListener("beforeunload", flushAllStateOnLeave);
 
-    // Initialize UI
+    // Initialize UI & hydrate from IndexedDB mirror if localStorage was evicted
     syncControlUi();
     syncSubjectButtons();
     drawIdleLine();
     updateTodayLiveDisplay();
     renderCalendar();
+    restoreMissingFromIDB();
 
     // 홈 화면 아이콘으로 새로 켰을 때(Standalone Cold Launch) 자동으로 감지 시작 + 절전모드 + 전체화면
     if (isStandaloneApp()) {
