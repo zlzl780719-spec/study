@@ -975,10 +975,15 @@
     const CONFIG = {
       GRACE_MS: 2000,               // 유예 2초
       COOLDOWN_MS: 1000,            // 재알림 1초
-      HEAD_MARGIN: 1.0,             // 머리 세로 범위 1.0배 (100%)
-      HEAD_SIDE_EXPAND: 1.2,        // 머리 가로 양옆 1.2배씩 확장 (가로로 긴 직사각형)
+      RESUME_WINDOW_MS: 5000,       // 끊기고 5초 이내 재진행 시 유예/감지 이어서 진행
+      HEAD_MARGIN: 1.0,             // 기준 배율 100%
+      HEAD_SIDE_EXPAND: 1.1,        // 머리 가로 양옆 각각 110% (1.1배)
+      HEAD_TOP_EXPAND: 1.3,         // 머리 위로만 130% (1.3배)
+      HEAD_BOTTOM_EXTENT: 0.60,     // 아래쪽 범위 유지 (턱선 기준)
       VOLUME: 1.0,                  // 알림 볼륨 100%
-      FPS: 3,                       // 절전 3 FPS
+      FPS_IDLE: 4,                  // 절전모드 기본 4 FPS (배터리·인식 최적 균형)
+      FPS_ACTIVE: 6,                // 손/감지 활성 시 6 FPS (빠른 포착)
+      FPS_AWAY: 1.5,                // 자리비움 중 초절전 1.5 FPS
       CROWN_OFFSET_RATIO: 0.35,
       DAY_START_HOUR: 5,            // 05:00 ~ 익일 04:59:59 = 하루 기준
       HOLD_POP_MS: 1000,            // 과목 버튼 1초 꾹 누르기
@@ -2782,19 +2787,68 @@
     let recoveryTimer = null;
     let mutedSince = null;
 
+    function createViolationTracker() {
+      return { active: false, accumMs: 0, lastTickMs: 0, endedAtMs: null, counted: false };
+    }
+    function resetTracker(st) {
+      st.active = false;
+      st.accumMs = 0;
+      st.lastTickMs = 0;
+      st.endedAtMs = null;
+      st.counted = false;
+    }
+    function updateViolationTracker(st, isActiveNow, nowMs) {
+      let resumedAlreadyTriggered = false;
+      let resumeGapMs = 0;
+      if (isActiveNow) {
+        if (!st.active) {
+          if (st.endedAtMs !== null && (nowMs - st.endedAtMs) <= CONFIG.RESUME_WINDOW_MS) {
+            resumeGapMs = nowMs - st.endedAtMs;
+            if (st.accumMs >= CONFIG.GRACE_MS) {
+              resumedAlreadyTriggered = true;
+            }
+          } else {
+            st.accumMs = 0;
+            st.counted = false;
+          }
+          st.active = true;
+          st.lastTickMs = nowMs;
+          st.endedAtMs = null;
+        } else {
+          const dt = Math.min(1000, Math.max(0, nowMs - st.lastTickMs));
+          st.accumMs += dt;
+          st.lastTickMs = nowMs;
+        }
+      } else {
+        if (st.active) {
+          st.active = false;
+          st.endedAtMs = nowMs;
+        } else if (st.endedAtMs !== null && (nowMs - st.endedAtMs) > CONFIG.RESUME_WINDOW_MS) {
+          st.accumMs = 0;
+          st.endedAtMs = null;
+          st.counted = false;
+        }
+      }
+      return {
+        active: st.active,
+        elapsedMs: st.active ? st.accumMs : 0,
+        triggered: st.active && st.accumMs >= CONFIG.GRACE_MS,
+        resumedAlreadyTriggered,
+        resumeGapMs
+      };
+    }
+
     let alertCount = 0;
-    let touchStartTime = null;
-    let touchCounted = false;
-    let lastTouchSeenMs = 0;
-    let slouchStartTime = null;
-    let slouchCounted = false;
+    const touchState = createViolationTracker();
+    const slouchState = createViolationTracker();
     let lastSlouchSeenMs = 0;
     let lastBeepTime = 0;
+    let currentFps = CONFIG.FPS_IDLE;
 
     let lastFaceSeen = 0;
     let lastHeadTopPoint = null;
     let lastTimestamp = 0;
-    let headBox = { x: 0.14, y: 0.08, w: 0.72, h: 0.50 };
+    let headBox = { x: 0.17, y: 0.04, w: 0.66, h: 0.56 };
 
     function syncControlUi() {
       const pct = Math.round(postureLineY * 100);
@@ -2899,12 +2953,10 @@
     }
 
     function resetViolationState() {
-      touchStartTime = null;
-      touchCounted = false;
-      lastTouchSeenMs = 0;
-      slouchStartTime = null;
-      slouchCounted = false;
+      resetTracker(touchState);
+      resetTracker(slouchState);
       lastSlouchSeenMs = 0;
+      currentFps = CONFIG.FPS_IDLE;
     }
 
     async function requestWakeLock() {
@@ -2966,7 +3018,7 @@
         modelReady = true;
         lastPresenceMs = Date.now();
         unseenAddedByDay = {};
-        if (wantRunning && streamActive) statusText.textContent = "정상 감지 중 (3 FPS)";
+        if (wantRunning && streamActive) statusText.textContent = "정상 감지 중 (자동 절전 FPS)";
       } catch (err) {
         showError("AI 모델 로딩 실패: 인터넷 연결을 확인한 뒤 다시 시도해 주세요.<br/><small>" + (err.message || err) + "</small>");
       } finally {
@@ -3258,18 +3310,24 @@
       const scale = CONFIG.HEAD_MARGIN;
       const cx = raw.x + raw.w / 2;
       const cy = raw.y + raw.h / 2;
-      // 가로로 긴 직사각형: 중심 기준 좌우 각각 1.2배씩 확장 (총 가로 2.4배, 세로 1.6배)
-      const w = Math.min(0.96, raw.w * (CONFIG.HEAD_SIDE_EXPAND * 2) * scale);
-      const h = Math.min(0.95, raw.h * 1.60 * scale);
-      const x = Math.max(0, Math.min(1 - w, cx - w / 2));
-      const y = Math.max(0, Math.min(1 - h, cy - h * 0.62));
-      return { x, y, w, h };
+      // 양옆 각각 110%(1.1배), 위로만 130%(1.3배), 아래쪽은 기존 유지
+      const left = Math.max(0, cx - raw.w * CONFIG.HEAD_SIDE_EXPAND * scale);
+      const right = Math.min(1, cx + raw.w * CONFIG.HEAD_SIDE_EXPAND * scale);
+      const top = Math.max(0, cy - raw.h * CONFIG.HEAD_TOP_EXPAND * scale);
+      const bottom = Math.min(1, cy + raw.h * CONFIG.HEAD_BOTTOM_EXTENT * scale);
+      return {
+        x: left,
+        y: top,
+        w: Math.max(0.05, right - left),
+        h: Math.max(0.05, bottom - top)
+      };
     }
 
     function scheduleNextFrame() {
       if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; }
       if (!wantRunning || !streamActive) return;
-      loopTimer = setTimeout(processFrame, Math.round(1000 / CONFIG.FPS));
+      const fps = Math.max(1, currentFps || CONFIG.FPS_IDLE);
+      loopTimer = setTimeout(processFrame, Math.round(1000 / fps));
     }
 
     function drawHorizontalLine(vw, vh, slouching) {
@@ -3366,6 +3424,7 @@
         }
 
         if (isAwayPaused) {
+          currentFps = CONFIG.FPS_AWAY;
           alertBar.className = "alert-bar away";
           statusText.textContent = "자리 비움 · 측정 일시정지 (복귀 시 자동 재개)";
           ctx.clearRect(0, 0, vw, vh);
@@ -3389,13 +3448,7 @@
           }
           if (touchingNow) break;
         }
-        let touching = touchingNow;
-        if (touchingNow) {
-          lastTouchSeenMs = nowMs;
-        } else if (touchStartTime && (nowMs - lastTouchSeenMs) < 850) {
-          // 머리카락에 손이 가려 1~2프레임 놓쳐도 2초 유예 타이머가 초기화되지 않도록 보정
-          touching = true;
-        }
+        const touching = touchingNow;
 
         let slouching = false;
         if (postureEnabled) {
@@ -3404,34 +3457,34 @@
               slouching = true;
               lastSlouchSeenMs = nowMs;
             }
-          } else if (slouchStartTime && nowMs - lastSlouchSeenMs < 1500) {
+          } else if (slouchState.active && (nowMs - lastSlouchSeenMs) < 1200) {
             slouching = true;
           }
         }
 
-        if (touching) {
-          if (!touchStartTime) { touchStartTime = nowMs; touchCounted = false; }
-        } else {
-          touchStartTime = null; touchCounted = false;
-        }
+        // 유예기간 및 감지 상태 업데이트 (끊기고 5초 이내 재진행 시 이어서 진행)
+        const touchRes = updateViolationTracker(touchState, touching, nowMs);
+        const slouchRes = updateViolationTracker(slouchState, slouching, nowMs);
 
-        if (slouching) {
-          if (!slouchStartTime) { slouchStartTime = nowMs; slouchCounted = false; }
-        } else {
-          slouchStartTime = null; slouchCounted = false;
-        }
+        // 절전모드 최적 가변 FPS: 평소 4 FPS / 손·감지·화면확인 중 6 FPS
+        const isPowerSave = dimOverlay.classList.contains("show");
+        const hasPendingCarry = (
+          (touchState.endedAtMs !== null && (nowMs - touchState.endedAtMs) <= CONFIG.RESUME_WINDOW_MS) ||
+          (slouchState.endedAtMs !== null && (nowMs - slouchState.endedAtMs) <= CONFIG.RESUME_WINDOW_MS)
+        );
+        currentFps = (!isPowerSave || hands.length > 0 || touching || slouching || hasPendingCarry)
+          ? CONFIG.FPS_ACTIVE
+          : CONFIG.FPS_IDLE;
 
-        const touchElapsed = touchStartTime ? (nowMs - touchStartTime) : 0;
-        const slouchElapsed = slouchStartTime ? (nowMs - slouchStartTime) : 0;
-        const maxElapsed = Math.max(touchElapsed, slouchElapsed);
+        const maxElapsed = Math.max(touchRes.elapsedMs, slouchRes.elapsedMs);
 
-        if (touchElapsed >= CONFIG.GRACE_MS && !touchCounted) {
-          touchCounted = true;
+        if (touchRes.triggered && !touchState.counted) {
+          touchState.counted = true;
           alertCount++;
           touchCountEl.textContent = String(alertCount);
         }
-        if (slouchElapsed >= CONFIG.GRACE_MS && !slouchCounted) {
-          slouchCounted = true;
+        if (slouchRes.triggered && !slouchState.counted) {
+          slouchState.counted = true;
           alertCount++;
           touchCountEl.textContent = String(alertCount);
         }
@@ -3441,11 +3494,16 @@
         if (slouching) activeReasons.push("허리 구부림");
         const reasonStr = activeReasons.join(" + ");
 
-        if (maxElapsed >= CONFIG.GRACE_MS) {
+        const resumedTrigger = (
+          (touchRes.resumedAlreadyTriggered && touchRes.resumeGapMs >= 350) ||
+          (slouchRes.resumedAlreadyTriggered && slouchRes.resumeGapMs >= 350)
+        );
+
+        if (touchRes.triggered || slouchRes.triggered) {
           const sec = (maxElapsed / 1000).toFixed(1);
           alertBar.className = "alert-bar danger";
           statusText.textContent = reasonStr + " 감지 (" + sec + "초)";
-          if (nowMs - lastBeepTime >= CONFIG.COOLDOWN_MS) {
+          if ((resumedTrigger && (nowMs - lastBeepTime) >= 350) || (nowMs - lastBeepTime) >= CONFIG.COOLDOWN_MS) {
             playShortBeep();
             lastBeepTime = nowMs;
           }
@@ -3458,8 +3516,19 @@
           if (!personPresent && awayPauseMin > 0 && nowMs - lastPresenceMs >= 10000) {
             const remainSec = Math.max(0, Math.ceil((awayPauseMin * 60 * 1000 - (nowMs - lastPresenceMs)) / 1000));
             statusText.textContent = `미감지 중 · ${remainSec}초 후 자리비움 정지`;
+          } else if (hasPendingCarry) {
+            const carryMs = Math.max(
+              touchState.endedAtMs !== null ? touchState.accumMs : 0,
+              slouchState.endedAtMs !== null ? slouchState.accumMs : 0
+            );
+            const carryLabel = carryMs >= CONFIG.GRACE_MS
+              ? "감지 유지 중 (5초 내 재감지 시 즉시 알림)"
+              : `유예 유지 중 (${(carryMs / 1000).toFixed(1)}초 · 5초 내 이어짐)`;
+            statusText.textContent = carryLabel;
           } else {
-            statusText.textContent = (faceFound || nowMs - lastFaceSeen < 20000) ? "정상 감지 중 (3 FPS)" : "얼굴 대기 중";
+            statusText.textContent = (faceFound || nowMs - lastFaceSeen < 20000)
+              ? `정상 감지 중 (${currentFps} FPS)`
+              : "얼굴 대기 중";
           }
         }
 
@@ -3550,7 +3619,7 @@
 
     postureToggleBtn.addEventListener("click", () => {
       postureEnabled = !postureEnabled;
-      if (!postureEnabled) { slouchStartTime = null; slouchCounted = false; }
+      if (!postureEnabled) { resetTracker(slouchState); lastSlouchSeenMs = 0; }
       syncControlUi();
       saveSettings();
       if (!wantRunning) drawIdleLine();
