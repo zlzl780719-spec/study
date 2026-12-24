@@ -977,6 +977,7 @@
     const CONFIG = {
       GRACE_MS: 2000,               // 유예 2초
       COOLDOWN_MS: 1000,            // 재알림 1초
+      BELL_MAX_COUNT: 3,            // 감지 벨 3회 울린 이후부터 삐소리 전환
       RESUME_WINDOW_MS: 5000,       // 끊기고 5초 이내 재진행 시 유예/감지 이어서 진행
       HEAD_MARGIN: 1.0,             // 기준 배율 100%
       HEAD_SIDE_EXPAND: 1.1,        // 머리 가로 양옆 각각 110% (1.1배)
@@ -1700,6 +1701,7 @@
         }
 
         if (changed) {
+          syncAllStudyRecordsFromTimelines();
           saveRecords(true);
           saveSubjectRecords(true);
           saveTimelineRecords(true);
@@ -1733,6 +1735,30 @@
       if (!skipMirror) scheduleIDBMirror();
     }
 
+    function normalizeDayTimeline(list) {
+      if (!Array.isArray(list) || list.length === 0) return [];
+      const sorted = list
+        .filter(x => x && (x.type === "study" || x.type === "rest" || x.type === "away") &&
+          typeof x.start === "number" && typeof x.end === "number" && x.end > x.start)
+        .map(x => ({ type: x.type, start: x.start, end: x.end }))
+        .sort((a, b) => a.start - b.start || a.end - b.end);
+      const merged = [];
+      for (const seg of sorted) {
+        const prev = merged.length > 0 ? merged[merged.length - 1] : null;
+        if (prev && prev.type === seg.type && seg.start <= prev.end + 1500) {
+          prev.end = Math.max(prev.end, seg.end);
+        } else if (prev && prev.type !== seg.type && seg.start < prev.end) {
+          const clampedStart = prev.end;
+          if (seg.end > clampedStart) {
+            merged.push({ type: seg.type, start: clampedStart, end: seg.end });
+          }
+        } else {
+          merged.push(seg);
+        }
+      }
+      return merged;
+    }
+
     function loadTimelineRecords() {
       try {
         const raw = localStorage.getItem(TIMELINE_KEY);
@@ -1742,10 +1768,7 @@
           const clean = {};
           for (const [k, arr] of Object.entries(parsed)) {
             if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(arr)) {
-              const valid = arr.filter(x =>
-                x && (x.type === "study" || x.type === "rest" || x.type === "away") &&
-                typeof x.start === "number" && typeof x.end === "number" && x.end >= x.start
-              );
+              const valid = normalizeDayTimeline(arr);
               if (valid.length > 0) clean[k] = valid;
             }
           }
@@ -1780,25 +1803,77 @@
       } catch (_) {}
     }
 
-    function normalizeDayTimeline(list) {
-      if (!Array.isArray(list) || list.length === 0) return [];
-      const sorted = list
-        .filter(x => x && (x.type === "study" || x.type === "rest" || x.type === "away") &&
-          typeof x.start === "number" && typeof x.end === "number" && x.end > x.start)
-        .map(x => ({ type: x.type, start: x.start, end: x.end }))
-        .sort((a, b) => a.start - b.start || a.end - b.end);
-      const merged = [];
-      for (const seg of sorted) {
-        const prev = merged.length > 0 ? merged[merged.length - 1] : null;
-        if (prev && prev.type === seg.type && seg.start <= prev.end + 1500) {
-          prev.end = Math.max(prev.end, seg.end);
-        } else if (prev && prev.type === seg.type && prev.start === seg.start && prev.end === seg.end) {
-          continue;
-        } else {
-          merged.push(seg);
+    function getDayBoundsMs(dayKey) {
+      const d = keyToDate(dayKey);
+      const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), CONFIG.DAY_START_HOUR, 0, 0, 0).getTime();
+      const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, CONFIG.DAY_START_HOUR, 0, 0, 0).getTime();
+      return { start, end };
+    }
+
+    function hasTimelineDataForDay(dayKey, nowMs = Date.now()) {
+      const list = timelineRecords[dayKey];
+      if (Array.isArray(list) && list.length > 0) return true;
+      if (activeSession && nowMs > activeSession.start) {
+        const { start, end } = getDayBoundsMs(dayKey);
+        if (activeSession.start < end && nowMs > start) return true;
+      }
+      return false;
+    }
+
+    // 타임라인과 캘린더 공부 시간의 단일 기준(Single Source of Truth)
+    function getTimelineStudyMs(dayKey, nowMs = Date.now()) {
+      const { start: dayStart, end: dayEnd } = getDayBoundsMs(dayKey);
+      const intervals = [];
+      const list = timelineRecords[dayKey];
+      if (Array.isArray(list)) {
+        for (const seg of list) {
+          if (seg && seg.type === "study" && typeof seg.start === "number" && typeof seg.end === "number") {
+            const s = Math.max(dayStart, seg.start);
+            const e = Math.min(dayEnd, seg.end);
+            if (e > s) intervals.push([s, e]);
+          }
         }
       }
-      return merged;
+      if (activeSession && activeSession.type === "study" && nowMs > activeSession.start) {
+        const s = Math.max(dayStart, activeSession.start);
+        const e = Math.min(dayEnd, nowMs);
+        if (e > s) intervals.push([s, e]);
+      }
+      if (intervals.length === 0) return 0;
+      intervals.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      let totalMs = 0;
+      let curS = intervals[0][0];
+      let curE = intervals[0][1];
+      for (let i = 1; i < intervals.length; i++) {
+        const [ns, ne] = intervals[i];
+        if (ns <= curE) {
+          if (ne > curE) curE = ne;
+        } else {
+          totalMs += (curE - curS);
+          curS = ns;
+          curE = ne;
+        }
+      }
+      totalMs += (curE - curS);
+      return totalMs;
+    }
+
+    function syncStudyRecordFromTimeline(dayKey, nowMs = Date.now()) {
+      if (!dayKey) return;
+      if (hasTimelineDataForDay(dayKey, nowMs)) {
+        studyRecords[dayKey] = Math.floor(getTimelineStudyMs(dayKey, nowMs) / 1000);
+      }
+    }
+
+    function syncAllStudyRecordsFromTimelines(nowMs = Date.now()) {
+      const keys = new Set(Object.keys(timelineRecords));
+      if (activeSession) {
+        keys.add(getStudyDayKey(activeSession.start));
+        keys.add(getStudyDayKey(nowMs));
+      }
+      for (const k of keys) {
+        syncStudyRecordFromTimeline(k, nowMs);
+      }
     }
 
     function pushTimelineSegmentToMap(targetMap, type, startMs, endMs) {
@@ -1832,41 +1907,51 @@
     function pushTimelineSegment(type, startMs, endMs) {
       if (endMs <= startMs) return;
       pushTimelineSegmentToMap(timelineRecords, type, startMs, endMs);
+      syncAllStudyRecordsFromTimelines(endMs);
       saveTimelineRecords();
+      saveRecords();
     }
 
     // 페이지 새로고침 / 파일 교체 / 홈 화면 앱 백그라운드 재실행 시 직전 타임라인 + 1시간 이내 이탈 시간 자동 복구
     function recoverPendingActiveSession() {
       try {
         const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
-        if (!raw) return;
-        const parsed = JSON.parse(raw);
         const now = Date.now();
-        if (
-          parsed &&
-          (parsed.type === "study" || parsed.type === "away") &&
-          typeof parsed.start === "number" &&
-          typeof parsed.updatedAt === "number"
-        ) {
-          const baseEnd = Math.max(parsed.start, parsed.updatedAt);
+        if (raw) {
+          const parsed = JSON.parse(raw);
           if (
-            parsed.type === "study" &&
-            parsed.wantRunning &&
-            typeof parsed.hiddenAt === "number" &&
-            now > parsed.hiddenAt &&
-            (now - parsed.hiddenAt) <= CONFIG.RETURN_AUTO_CREDIT_MS
+            parsed &&
+            (parsed.type === "study" || parsed.type === "away") &&
+            typeof parsed.start === "number" &&
+            typeof parsed.updatedAt === "number"
           ) {
-            // 홈 화면 앱이 백그라운드에서 종료됐다 1시간 이내 복귀 -> 이탈 시간 자동 합산 + 타임라인 연속 유지
-            addIntervalToRecords(parsed.hiddenAt, now);
-            saveRecords(true);
-            pushTimelineSegment("study", parsed.start, now);
-          } else if (baseEnd > parsed.start) {
-            pushTimelineSegment(parsed.type, parsed.start, baseEnd);
-          } else if (now > parsed.start && (now - parsed.start) <= 10000) {
-            pushTimelineSegment(parsed.type, parsed.start, now);
+            const baseEnd = Math.max(parsed.start, parsed.updatedAt);
+            if (
+              parsed.type === "study" &&
+              parsed.wantRunning &&
+              typeof parsed.hiddenAt === "number" &&
+              now > parsed.hiddenAt
+            ) {
+              if ((now - parsed.hiddenAt) <= CONFIG.RETURN_AUTO_CREDIT_MS) {
+                // 홈 화면 앱이 백그라운드에서 종료됐다 1시간 이내 복귀 -> 이탈 시간 포함 연속 공부 유지
+                pushTimelineSegment("study", parsed.start, now);
+              } else {
+                // 1시간 초과 이탈 -> 이탈 시점까지 공부, 복귀까지 휴식 기록
+                const leftAt = Math.max(parsed.start, parsed.hiddenAt);
+                if (leftAt > parsed.start) pushTimelineSegment("study", parsed.start, leftAt);
+                pushTimelineSegment("rest", leftAt, now);
+              }
+            } else if (baseEnd > parsed.start) {
+              pushTimelineSegment(parsed.type, parsed.start, baseEnd);
+            } else if (now > parsed.start && (now - parsed.start) <= 10000) {
+              pushTimelineSegment(parsed.type, parsed.start, now);
+            }
           }
+          localStorage.removeItem(ACTIVE_SESSION_KEY);
         }
-        localStorage.removeItem(ACTIVE_SESSION_KEY);
+        // 기존에 캘린더와 타임라인이 어긋나 있던 날짜도 즉시 동기화
+        syncAllStudyRecordsFromTimelines(now);
+        saveRecords(true);
       } catch (_) {}
     }
     recoverPendingActiveSession();
@@ -1884,12 +1969,14 @@
 
     function beginStudySession(nowMs = Date.now()) {
       if (activeSession && activeSession.type === "study") {
+        syncStudyRecordFromTimeline(getStudyDayKey(nowMs), nowMs);
         saveActiveSessionCheckpoint(nowMs);
         return;
       }
       if (activeSession && activeSession.type === "away") {
         pushTimelineSegment("away", activeSession.start, nowMs);
         activeSession = { type: "study", start: nowMs };
+        syncStudyRecordFromTimeline(getStudyDayKey(nowMs), nowMs);
         saveActiveSessionCheckpoint(nowMs);
         return;
       }
@@ -1899,10 +1986,12 @@
       if (last) {
         const gap = nowMs - last.end;
         if (last.type === "study" && gap >= 0 && gap <= REST_MERGE_MS) {
-          // 휴식 1분 이내 -> 공부 이어진 것으로 병합
+          // 휴식 1분 이내 -> 공부 이어진 것으로 병합 (캘린더에도 동일하게 자동 반영)
           list.pop();
-          saveTimelineRecords();
           activeSession = { type: "study", start: last.start };
+          syncStudyRecordFromTimeline(key, nowMs);
+          saveTimelineRecords();
+          saveRecords();
           saveActiveSessionCheckpoint(nowMs);
           return;
         } else if (gap > REST_MERGE_MS) {
@@ -1911,6 +2000,7 @@
         }
       }
       activeSession = { type: "study", start: nowMs };
+      syncStudyRecordFromTimeline(key, nowMs);
       saveActiveSessionCheckpoint(nowMs);
     }
 
@@ -1923,7 +2013,9 @@
         pushTimelineSegment(activeSession.type, activeSession.start, endMs);
       }
       activeSession = null;
+      syncAllStudyRecordsFromTimelines(endMs);
       saveTimelineRecords();
+      saveRecords();
       saveActiveSessionCheckpoint(endMs);
     }
 
@@ -1932,9 +2024,11 @@
       return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     }
 
+    // 캘린더(formatHM)와 동일한 내림(floor) 기준을 사용해 1분 반올림 오차 완전 제거
     function formatDurationKo(ms) {
-      const totalMin = Math.round(ms / 60000);
-      if (totalMin < 1) return "1분 미만";
+      const totalSec = Math.max(0, Math.floor(ms / 1000));
+      if (totalSec < 60) return totalSec > 0 ? `${totalSec}초` : "0분";
+      const totalMin = Math.floor(totalSec / 60);
       const h = Math.floor(totalMin / 60);
       const m = totalMin % 60;
       if (h > 0 && m > 0) return `${h}시간 ${m}분`;
@@ -1942,7 +2036,7 @@
       return `${m}분`;
     }
 
-    function renderTimeline() {
+    function renderTimeline(nowMs = Date.now()) {
       const isDaily = (calMode === "daily");
       appRoot.classList.toggle("daily-wide", isDaily);
       calSplit.classList.toggle("show-timeline", isDaily);
@@ -1952,15 +2046,14 @@
       const d = keyToDate(selectedDayKey);
       tlTitle.textContent = `${d.getMonth() + 1}월 ${d.getDate()}일 타임라인`;
 
+      const { start: dayStart, end: dayEnd } = getDayBoundsMs(selectedDayKey);
       const rawList = (timelineRecords[selectedDayKey] || []).map(x => ({ ...x, live: false }));
-      const now = Date.now();
-      if (activeSession && getStudyDayKey(now) === selectedDayKey && now > activeSession.start) {
-        const startOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate(), CONFIG.DAY_START_HOUR, 0, 0, 0).getTime();
+      if (activeSession && nowMs > activeSession.start && activeSession.start < dayEnd && nowMs > dayStart) {
         rawList.push({
           type: activeSession.type,
-          start: Math.max(activeSession.start, startOfDay),
-          end: now,
-          live: true
+          start: Math.max(activeSession.start, dayStart),
+          end: Math.min(nowMs, dayEnd),
+          live: getStudyDayKey(nowMs) === selectedDayKey
         });
       }
 
@@ -1971,11 +2064,12 @@
         return;
       }
 
-      let sumStudy = 0, sumRest = 0, sumAway = 0;
+      // 공부 합계는 캘린더와 완전히 동일한 getTimelineStudyMs 사용
+      const sumStudy = getTimelineStudyMs(selectedDayKey, nowMs);
+      let sumRest = 0, sumAway = 0;
       rawList.forEach(item => {
         const dur = Math.max(0, item.end - item.start);
-        if (item.type === "study") sumStudy += dur;
-        else if (item.type === "rest") sumRest += dur;
+        if (item.type === "rest") sumRest += dur;
         else if (item.type === "away") sumAway += dur;
       });
 
@@ -2277,95 +2371,75 @@
       updateTodayLiveDisplay();
     }
 
-    function getDaySeconds(key) {
+    let lastRenderedMinuteKey = "";
+
+    function getDaySeconds(key, nowMs = Date.now()) {
+      if (hasTimelineDataForDay(key, nowMs)) {
+        return Math.floor(getTimelineStudyMs(key, nowMs) / 1000);
+      }
       return Math.floor(studyRecords[key] || 0);
     }
 
-    function updateTodayLiveDisplay() {
-      const todayKey = getStudyDayKey();
-      const sec = getDaySeconds(todayKey);
+    function updateTodayLiveDisplay(nowMs = Date.now()) {
+      const todayKey = getStudyDayKey(nowMs);
+      const sec = getDaySeconds(todayKey, nowMs);
       todayLiveEl.textContent = (isAwayPaused ? "일시정지 " : "오늘 ") + formatHMS(sec);
       todayLiveEl.classList.toggle("paused", isAwayPaused);
     }
 
     function triggerAwayPause() {
       if (isAwayPaused) return;
+      const now = Date.now();
       isAwayPaused = true;
       lastTrackMs = null;
       trackCarryMs = 0;
       resetViolationState();
 
-      // Close study at actual departure time (lastPresenceMs) and begin away segment
-      const awayStart = lastPresenceMs;
+      // 실제 자리를 비운 시점(lastPresenceMs)으로 공부를 닫고 자리비움 시작 -> 타임라인과 캘린더 100% 일치
+      const awayStart = Math.min(lastPresenceMs, now);
       if (activeSession && activeSession.type === "study") {
         if (awayStart > activeSession.start) {
           pushTimelineSegment("study", activeSession.start, awayStart);
         }
       }
       activeSession = { type: "away", start: awayStart };
-      saveActiveSessionCheckpoint(Date.now());
+      syncAllStudyRecordsFromTimelines(now);
+      saveActiveSessionCheckpoint(now, null, wantRunning);
 
-      for (const [k, addedSec] of Object.entries(unseenAddedByDay)) {
-        if (addedSec > 0 && studyRecords[k]) {
-          studyRecords[k] = Math.max(0, studyRecords[k] - addedSec);
-        }
-      }
       unseenAddedByDay = {};
       unsavedSec = 0;
       saveRecords();
-      updateTodayLiveDisplay();
-      if (!dimOverlay.classList.contains("show")) renderCalendar();
+      updateTodayLiveDisplay(now);
+      if (!dimOverlay.classList.contains("show")) renderCalendar(now);
     }
 
     function tickStudyTimer() {
       const now = Date.now();
       checkStudyDayRollover(now);
 
-      const splitViewCamHold = (
-        wantRunning &&
-        !streamActive &&
-        document.visibilityState === "visible" &&
-        splitCamWaitStartMs !== null &&
-        (now - splitCamWaitStartMs) <= 5 * 60 * 1000
-      );
+      if (wantRunning && activeSession) {
+        const todayKey = getStudyDayKey(now);
+        syncStudyRecordFromTimeline(todayKey, now);
+        updateTodayLiveDisplay(now);
 
-      if ((wantRunning && streamActive && !isAwayPaused) || splitViewCamHold) {
-        if (lastTrackMs === null) {
-          lastTrackMs = now;
-          return;
-        }
-        const deltaMs = now - lastTrackMs;
-        lastTrackMs = now;
+        // 매 초 즉시 localStorage에 기록해 iPadOS 홈 화면 앱이 강제 종료되어도 기록/타임라인 손실 방지
+        saveRecords();
+        saveActiveSessionCheckpoint(now, null, wantRunning);
 
-        if (deltaMs > 0 && deltaMs <= 15000) {
-          trackCarryMs += deltaMs;
-          const wholeSec = Math.floor(trackCarryMs / 1000);
-          if (wholeSec > 0) {
-            trackCarryMs -= wholeSec * 1000;
-            const key = getStudyDayKey(now - 500);
-            studyRecords[key] = (studyRecords[key] || 0) + wholeSec;
-            unsavedSec += wholeSec;
-
-            if (streamActive && awayPauseMin > 0 && modelReady && (now - lastPresenceMs > 2000)) {
-              unseenAddedByDay[key] = (unseenAddedByDay[key] || 0) + wholeSec;
-            }
-
-            updateTodayLiveDisplay();
-
-            // 매 초 즉시 localStorage에 기록해 iPadOS 홈 화면 앱이 강제 종료되어도 기록/타임라인 손실 방지
-            saveRecords();
-            saveActiveSessionCheckpoint(now, null, wantRunning);
-            if (unsavedSec >= 5) {
-              unsavedSec = 0;
-              if (!dimOverlay.classList.contains("show")) renderCalendar();
-            }
-          }
+        unsavedSec++;
+        const minuteKey = `${todayKey}:${Math.floor(getDaySeconds(todayKey, now) / 60)}`;
+        const minuteChanged = minuteKey !== lastRenderedMinuteKey;
+        if (minuteChanged || unsavedSec >= 5) {
+          unsavedSec = 0;
+          lastRenderedMinuteKey = minuteKey;
+          if (!dimOverlay.classList.contains("show")) renderCalendar(now);
         }
       } else {
         if (unsavedSec > 0) {
           unsavedSec = 0;
+          syncAllStudyRecordsFromTimelines(now);
           saveRecords();
-          renderCalendar();
+          renderCalendar(now);
         }
         lastTrackMs = null;
         trackCarryMs = 0;
@@ -2420,12 +2494,13 @@
             saveActiveSessionCheckpoint(nowMs);
           }
         }
+        syncAllStudyRecordsFromTimelines(nowMs);
         focusCalendarOnStudyDay(currentStudyDay);
         saveRecords();
         saveTimelineRecords();
         syncSubjectButtons();
-        updateTodayLiveDisplay();
-        renderCalendar();
+        updateTodayLiveDisplay(nowMs);
+        renderCalendar(nowMs);
         return true;
       }
       return false;
@@ -2436,14 +2511,14 @@
       return addDays(d, -dow);
     }
 
-    function getDisplayDaySeconds(dayKey) {
-      return getDaySeconds(dayKey);
+    function getDisplayDaySeconds(dayKey, nowMs = Date.now()) {
+      return getDaySeconds(dayKey, nowMs);
     }
 
-    function getWeekTotalSeconds(mondayDate) {
+    function getWeekTotalSeconds(mondayDate, nowMs = Date.now()) {
       let sum = 0;
       for (let i = 0; i < 7; i++) {
-        sum += getDisplayDaySeconds(dateToKey(addDays(mondayDate, i)));
+        sum += getDisplayDaySeconds(dateToKey(addDays(mondayDate, i)), nowMs);
       }
       return sum;
     }
@@ -2462,11 +2537,11 @@
       return counts;
     }
 
-    function getMonthTotalSeconds(year, month1Based) {
+    function getMonthTotalSeconds(year, month1Based, nowMs = Date.now()) {
       const days = new Date(year, month1Based, 0).getDate();
       let sum = 0;
       for (let d = 1; d <= days; d++) {
-        sum += getDisplayDaySeconds(`${year}-${pad2(month1Based)}-${pad2(d)}`);
+        sum += getDisplayDaySeconds(`${year}-${pad2(month1Based)}-${pad2(d)}`, nowMs);
       }
       return sum;
     }
@@ -2523,21 +2598,21 @@
       ).join("");
     }
 
-    function renderCalendar() {
+    function renderCalendar(nowMs = Date.now()) {
       tabDaily.classList.toggle("active", calMode === "daily");
       tabWeekly.classList.toggle("active", calMode === "weekly");
       tabMonthly.classList.toggle("active", calMode === "monthly");
 
-      const todayKey = getStudyDayKey();
+      const todayKey = getStudyDayKey(nowMs);
       const todayDate = keyToDate(todayKey);
-      renderTimeline();
+      renderTimeline(nowMs);
 
       if (calMode === "daily") {
         calPeriodTitle.textContent = `${viewYear}년 ${viewMonth}월`;
         calPrevBtn.disabled = (viewYear === MIN_YEAR && viewMonth === 1);
         calNextBtn.disabled = (viewYear === MAX_YEAR && viewMonth === 12);
 
-        const selSec = getDisplayDaySeconds(selectedDayKey);
+        const selSec = getDisplayDaySeconds(selectedDayKey, nowMs);
         const selD = keyToDate(selectedDayKey);
         calSelectedInfo.textContent = `${selD.getMonth() + 1}/${selD.getDate()} ${formatHMS(selSec)}`;
 
@@ -2555,7 +2630,7 @@
         while (cur <= gridEnd) {
           const key = dateToKey(cur);
           const inMonth = (cur.getFullYear() === viewYear && cur.getMonth() === viewMonth - 1);
-          const sec = inMonth ? getDisplayDaySeconds(key) : 0;
+          const sec = inMonth ? getDisplayDaySeconds(key, nowMs) : 0;
           const lvl = inMonth ? getHeatLevel(sec, DAILY_THRESHOLDS) : 0;
           const isToday = (key === todayKey && inMonth);
           const isSelected = (key === selectedDayKey && inMonth);
@@ -2579,7 +2654,7 @@
         html += `</div>`;
         calBody.innerHTML = html;
 
-        const mTotal = getMonthTotalSeconds(viewYear, viewMonth);
+        const mTotal = getMonthTotalSeconds(viewYear, viewMonth, nowMs);
         renderLegend(["0+", "4+", "7+", "10+", "12+"]);
         calTotal.textContent = `${viewMonth}월: ${formatHMText(mTotal)}`;
 
@@ -2606,7 +2681,7 @@
 
         weeks.forEach(mon => {
           const wKey = dateToKey(mon);
-          const sec = getWeekTotalSeconds(mon);
+          const sec = getWeekTotalSeconds(mon, nowMs);
           const counts = getWeekSubjectCounts(mon);
           quarterTotal += sec;
           const lvl = getHeatLevel(sec, WEEKLY_THRESHOLDS);
@@ -2658,7 +2733,7 @@
 
         for (let m = 1; m <= 12; m++) {
           const mKey = `${viewYear}-${pad2(m)}`;
-          const sec = getMonthTotalSeconds(viewYear, m);
+          const sec = getMonthTotalSeconds(viewYear, m, nowMs);
           const counts = getMonthSubjectCounts(viewYear, m);
           yearTotal += sec;
           const thresholds = getMonthlyThresholds(viewYear, m);
@@ -2745,6 +2820,7 @@
 
     // Backup & Restore (Clipboard Copy/Paste + File JSON)
     function buildBackupPayload() {
+      syncAllStudyRecordsFromTimelines();
       saveRecords();
       saveSubjectRecords();
       saveTimelineRecords();
@@ -2819,6 +2895,7 @@
         }
         saveTimelineRecords();
       }
+      syncAllStudyRecordsFromTimelines();
       saveRecords();
       writeMirrorToIDBNow();
       updateTodayLiveDisplay();
@@ -3455,7 +3532,78 @@
       osc.stop(now + 0.24);
     }
 
+    let alarmOsc = null;
+    let alarmFilter = null;
+    let alarmGain = null;
+    let alarmWatchdog = null;
+    let episodeBellCount = 0;
+
+    function startAlarmTone() {
+      initAudio();
+      if (!audioCtx) return;
+      if (alarmWatchdog) { clearTimeout(alarmWatchdog); alarmWatchdog = null; }
+      // 프레임 중단/화면 이탈 시 삐소리가 멈추지 않는 현상 방지용 1.3초 안전 타이머
+      alarmWatchdog = setTimeout(() => stopAlarmTone(), 1300);
+
+      if (alarmOsc) return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const filter = audioCtx.createBiquadFilter();
+      const gain = audioCtx.createGain();
+
+      // 또렷한 전자 삐소리 (1380Hz 사각파 + 3200Hz 로우패스로 이어폰 귀따가움 방지)
+      osc.type = "square";
+      osc.frequency.setValueAtTime(1380, now);
+
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(3200, now);
+      filter.Q.setValueAtTime(0.8, now);
+
+      const targetGain = 0.34 * CONFIG.VOLUME;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(targetGain, now + 0.025);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+
+      alarmOsc = osc;
+      alarmFilter = filter;
+      alarmGain = gain;
+    }
+
+    function stopAlarmTone() {
+      if (alarmWatchdog) { clearTimeout(alarmWatchdog); alarmWatchdog = null; }
+      if (!alarmOsc) return;
+      const osc = alarmOsc;
+      const filter = alarmFilter;
+      const gain = alarmGain;
+      alarmOsc = null;
+      alarmFilter = null;
+      alarmGain = null;
+      try {
+        if (audioCtx) {
+          const now = audioCtx.currentTime;
+          gain.gain.cancelScheduledValues(now);
+          gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value || 0.0001), now);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.035);
+          osc.stop(now + 0.045);
+          setTimeout(() => {
+            try { osc.disconnect(); filter.disconnect(); gain.disconnect(); } catch (_) {}
+          }, 120);
+        } else {
+          osc.stop();
+          osc.disconnect();
+        }
+      } catch (_) {
+        try { osc.stop(); } catch (__) {}
+      }
+    }
+
     function resetViolationState() {
+      stopAlarmTone();
+      episodeBellCount = 0;
       resetTracker(touchState);
       resetTracker(slouchState);
       lastSlouchSeenMs = 0;
@@ -4045,33 +4193,54 @@
         if (touchRes.triggered || slouchRes.triggered) {
           const sec = (maxElapsed / 1000).toFixed(1);
           alertBar.className = "alert-bar danger";
-          statusText.textContent = reasonStr + " 감지 (" + sec + "초)";
-          if ((resumedTrigger && (nowMs - lastBeepTime) >= 350) || (nowMs - lastBeepTime) >= CONFIG.COOLDOWN_MS) {
-            playShortBeep();
-            lastBeepTime = nowMs;
-          }
-        } else if (touching || slouching) {
-          const sec = (maxElapsed / 1000).toFixed(1);
-          alertBar.className = "alert-bar warn";
-          statusText.textContent = reasonStr + " 유예 중 (" + sec + " / 2.0초)";
-        } else {
-          alertBar.className = "alert-bar";
-          if (!personPresent && awayPauseMin > 0 && nowMs - lastPresenceMs >= 10000) {
-            const remainSec = Math.max(0, Math.ceil((awayPauseMin * 60 * 1000 - (nowMs - lastPresenceMs)) / 1000));
-            statusText.textContent = `미감지 중 · ${remainSec}초 후 자리비움 정지`;
-          } else if (hasPendingCarry) {
-            const carryMs = Math.max(
-              touchState.endedAtMs !== null ? touchState.accumMs : 0,
-              slouchState.endedAtMs !== null ? slouchState.accumMs : 0
-            );
-            const carryLabel = carryMs >= CONFIG.GRACE_MS
-              ? "감지 유지 중 (5초 내 재감지 시 즉시 알림)"
-              : `유예 유지 중 (${(carryMs / 1000).toFixed(1)}초 · 5초 내 이어짐)`;
-            statusText.textContent = carryLabel;
+          if (episodeBellCount >= CONFIG.BELL_MAX_COUNT) {
+            // 감지 벨 3회 완료 후: 1초 쿨다운(또는 5초 내 재감지) 시점부터 삐소리 연속 재생
+            if (alarmOsc || (resumedTrigger && (nowMs - lastBeepTime) >= 350) || (nowMs - lastBeepTime) >= CONFIG.COOLDOWN_MS) {
+              startAlarmTone();
+              lastBeepTime = nowMs;
+              statusText.textContent = reasonStr + " 감지 (" + sec + "초 · 삐소리)";
+            } else {
+              statusText.textContent = reasonStr + " 감지 (" + sec + "초 · 벨 3/3)";
+            }
           } else {
-            statusText.textContent = (faceFound || nowMs - lastFaceSeen < 20000)
-              ? `정상 감지 중 (${currentFps} FPS)`
-              : "얼굴 대기 중";
+            stopAlarmTone();
+            if ((resumedTrigger && (nowMs - lastBeepTime) >= 350) || (nowMs - lastBeepTime) >= CONFIG.COOLDOWN_MS) {
+              playShortBeep();
+              episodeBellCount++;
+              lastBeepTime = nowMs;
+            }
+            statusText.textContent = reasonStr + " 감지 (" + sec + "초 · 벨 " + Math.min(episodeBellCount, CONFIG.BELL_MAX_COUNT) + "/" + CONFIG.BELL_MAX_COUNT + ")";
+          }
+        } else {
+          stopAlarmTone();
+          if (!hasPendingCarry && !touchState.active && !slouchState.active) {
+            episodeBellCount = 0;
+          }
+          if (touching || slouching) {
+            const sec = (maxElapsed / 1000).toFixed(1);
+            alertBar.className = "alert-bar warn";
+            statusText.textContent = reasonStr + " 유예 중 (" + sec + " / 2.0초)";
+          } else {
+            alertBar.className = "alert-bar";
+            if (!personPresent && awayPauseMin > 0 && nowMs - lastPresenceMs >= 10000) {
+              const remainSec = Math.max(0, Math.ceil((awayPauseMin * 60 * 1000 - (nowMs - lastPresenceMs)) / 1000));
+              statusText.textContent = `미감지 중 · ${remainSec}초 후 자리비움 정지`;
+            } else if (hasPendingCarry) {
+              const carryMs = Math.max(
+                touchState.endedAtMs !== null ? touchState.accumMs : 0,
+                slouchState.endedAtMs !== null ? slouchState.accumMs : 0
+              );
+              const carryLabel = carryMs >= CONFIG.GRACE_MS
+                ? (episodeBellCount >= CONFIG.BELL_MAX_COUNT
+                    ? "감지 유지 중 (5초 내 재감지 시 즉시 삐소리)"
+                    : "감지 유지 중 (5초 내 재감지 시 즉시 알림)")
+                : `유예 유지 중 (${(carryMs / 1000).toFixed(1)}초 · 5초 내 이어짐)`;
+              statusText.textContent = carryLabel;
+            } else {
+              statusText.textContent = (faceFound || nowMs - lastFaceSeen < 20000)
+                ? `정상 감지 중 (${currentFps} FPS)`
+                : "얼굴 대기 중";
+            }
           }
         }
 
@@ -4240,11 +4409,12 @@
 
     // App / Tab Return & Method 2 Auto-Credit (within 1 hour)
     function handleAppReturn() {
+      const now = Date.now();
       checkQuoteRotation();
-      checkStudyDayRollover(Date.now());
 
       // 홈 화면 앱(Standalone): 감지 정지 후 다른 앱을 보다 다시 홈 화면 아이콘/앱으로 돌아오면 즉시 감지+절전+전체화면 시작
       if (!wantRunning) {
+        checkStudyDayRollover(now);
         if (suppressNextAutoStart) {
           suppressNextAutoStart = false;
           leftWhileStopped = false;
@@ -4261,19 +4431,11 @@
       initAudio();
 
       if (hiddenStartMs !== null) {
-        const now = Date.now();
         const elapsedMs = now - hiddenStartMs;
+        const leftAt = hiddenStartMs;
         hiddenStartMs = null;
-        if (elapsedMs > 0 && elapsedMs <= CONFIG.RETURN_AUTO_CREDIT_MS) {
-          const added = addIntervalToRecords(now - elapsedMs, now);
-          if (added > 0) {
-            saveRecords();
-            updateTodayLiveDisplay();
-            renderCalendar();
-          }
-        } else if (elapsedMs > CONFIG.RETURN_AUTO_CREDIT_MS) {
-          // 1시간 초과 이탈 -> 이탈 시점에서 공부 종료, 복귀까지 휴식 기록 후 새 공부 시작
-          const leftAt = now - elapsedMs;
+        if (elapsedMs > CONFIG.RETURN_AUTO_CREDIT_MS) {
+          // 1시간 초과 이탈 -> 이탈 시점에서 공부 종료, 복귀까지 휴식 기록 후 새 공부 시작 (05:00 경계도 자동 분할)
           if (activeSession && activeSession.type === "study") {
             if (leftAt > activeSession.start) {
               pushTimelineSegment("study", activeSession.start, leftAt);
@@ -4282,13 +4444,18 @@
           }
           pushTimelineSegment("rest", leftAt, now);
           activeSession = { type: "study", start: now };
-          saveActiveSessionCheckpoint(now);
-          renderCalendar();
         }
+        // 1시간 이내 복귀 시 activeSession이 그대로 이어져 타임라인과 캘린더가 동일하게 합산됨
+        syncAllStudyRecordsFromTimelines(now);
+        saveRecords();
         lastTrackMs = now;
         clearAwayState();
         saveActiveSessionCheckpoint(now, null, wantRunning);
+        updateTodayLiveDisplay(now);
+        renderCalendar(now);
       }
+
+      checkStudyDayRollover(now);
 
       if (wasAway) {
         wasAway = false;
@@ -4305,7 +4472,9 @@
     }
 
     function flushAllStateOnLeave() {
+      stopAlarmTone();
       const now = Date.now();
+      syncAllStudyRecordsFromTimelines(now);
       saveSettings(true);
       saveRecords(true);
       saveSubjectRecords(true);
