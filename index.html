@@ -894,7 +894,8 @@
       <button id="autoResumeBtn" class="active" type="button">자동 복귀: ON</button>
       <button id="awayToggleBtn" class="active" type="button">자리비움: 2분</button>
       <button id="hideVideoBtn" type="button">화면 숨김: OFF</button>
-      <button id="dimBtn" class="span-2" type="button">절전모드</button>
+      <button id="leftAssistBtn" class="active" type="button">왼손 보정: ON</button>
+      <button id="dimBtn" type="button">절전모드</button>
     </div>
 
     <!-- 1 row x 4 cols Subject Hold-to-Pop Buttons -->
@@ -986,9 +987,10 @@
       BELL_MAX_COUNT: 3,            // 감지 벨 3회 울린 이후부터 삐소리 전환
       RESUME_WINDOW_MS: 5000,       // 끊기고 5초 이내 재진행 시 유예/감지 이어서 진행
       HEAD_MARGIN: 1.0,             // 기준 배율 100%
-      HEAD_SIDE_EXPAND: 1.1,        // 머리 가로 양옆 각각 110% (1.1배)
+      HEAD_SIDE_EXPAND: 1.1,        // 머리 오른쪽(펜 방향) 110% (1.1배)
+      HEAD_LEFT_EXPAND: 1.35,       // 왼손 보정 ON 시 화면 왼쪽(사각지대) 135% (1.35배)
       HEAD_TOP_EXPAND: 1.3,         // 머리 위로만 130% (1.3배)
-      HEAD_BOTTOM_EXTENT: 0.60,     // 아래쪽 범위 유지 (턱선 기준)
+      HEAD_BOTTOM_EXTENT: 0.22,     // 아래쪽 범위: 밑입술 위(입 중앙) 기준
       VOLUME: 1.0,                  // 알림 볼륨 100%
       FPS_IDLE: 4,                  // 절전모드 기본 4 FPS (배터리·인식 최적 균형)
       FPS_ACTIVE: 6,                // 손/감지 활성 시 6 FPS (빠른 포착)
@@ -1001,9 +1003,18 @@
       WIGGLE_MIN_PIXELS: 16,        // 최소 피부-움직임 픽셀 수
       WIGGLE_MIN_CELL_PX: 6,        // 단일 셀 내 최소 밀집 픽셀 수 (산발 노이즈 차단)
       WIGGLE_STREAK_REQ: 2,         // 2연속 프레임 확인 (단발 튐 차단)
-      GRAY_CHROMA_MIN: 24,          // 회색(무채색) 차단 최소 채도 차
-      GRAY_SAT_MIN: 0.16,           // 회색(무채색) 차단 최소 채도 비율
-      GRAY_CBCR_DIST_MIN: 12,       // YCbCr 중립 회색(128,128) 최소 거리
+      PEEK_MIN_PIXELS: 6,           // 머리 주변 깜빡 손가락 최소 픽셀 수
+      PEEK_MIN_CELL_PX: 3,          // 머리 주변 손가락 셀당 최소 픽셀 수
+      PEEK_BG_DIFF_TH: 66,          // 머리 배경(머리카락/벽) 대비 새 손가락 변화량
+      LEFT_ARM_DARK_MIN_PX: 12,     // 맨왼쪽 검정 맨투맨 팔뚝 최소 픽셀 수
+      LEFT_ARM_ANY_MIN_PX: 18,      // 맨왼쪽 일반 옷 팔뚝 최소 픽셀 수
+      LEFT_ARM_BG_DIFF_TH: 52,      // 맨왼쪽 배경 대비 팔뚝 진입 변화량
+      LEFT_ARM_DARK_LUMA_MAX: 92,   // 어두운 옷(검정 맨투맨) 밝기 상한
+      LEFT_ARM_DARK_DROP_MIN: 26,   // 배경 대비 밝기 하락 최소치
+      LEFT_BRIDGE_MS: 950,          // 팔뚝/손가락 간헐적 포착 이어주기 (단발 0.2s -> 1.15s < 2.0s 안전)
+      GRAY_CHROMA_MIN: 28,          // 회색·검정(무채색) 차단 최소 채도 차
+      GRAY_SAT_MIN: 0.19,           // 회색·검정(무채색) 차단 최소 채도 비율
+      GRAY_CBCR_DIST_MIN: 15,       // YCbCr 중립 회색(128,128) 최소 거리
       DAY_START_HOUR: 5,            // 05:00 ~ 익일 04:59:59 = 하루 기준
       HOLD_POP_MS: 1000,            // 과목 버튼 1초 꾹 누르기
       RETURN_AUTO_CREDIT_MS: 60 * 60 * 1000 // 방법2: 나갔다 1시간 이내 복귀 시 자동 합산
@@ -1156,6 +1167,7 @@
     const autoResumeBtn = document.getElementById("autoResumeBtn");
     const awayToggleBtn = document.getElementById("awayToggleBtn");
     const hideVideoBtn = document.getElementById("hideVideoBtn");
+    const leftAssistBtn = document.getElementById("leftAssistBtn");
     const dimBtn = document.getElementById("dimBtn");
     const dimOverlay = document.getElementById("dimOverlay");
     const dimStopZone = document.getElementById("dimStopZone");
@@ -1527,7 +1539,8 @@
         postureEnabled: true,
         autoResumeEnabled: true,
         videoHidden: false,
-        awayPauseMin: 2
+        awayPauseMin: 2,
+        leftAssistEnabled: true
       };
       try {
         const raw = localStorage.getItem(SETTINGS_KEY);
@@ -1538,7 +1551,8 @@
             postureEnabled: typeof parsed.postureEnabled === "boolean" ? parsed.postureEnabled : defaults.postureEnabled,
             autoResumeEnabled: typeof parsed.autoResumeEnabled === "boolean" ? parsed.autoResumeEnabled : defaults.autoResumeEnabled,
             videoHidden: typeof parsed.videoHidden === "boolean" ? parsed.videoHidden : defaults.videoHidden,
-            awayPauseMin: parsed.awayPauseMin !== undefined ? sanitizeAwayMin(parsed.awayPauseMin) : defaults.awayPauseMin
+            awayPauseMin: parsed.awayPauseMin !== undefined ? sanitizeAwayMin(parsed.awayPauseMin) : defaults.awayPauseMin,
+            leftAssistEnabled: typeof parsed.leftAssistEnabled === "boolean" ? parsed.leftAssistEnabled : defaults.leftAssistEnabled
           };
         }
         const legacyPct = parseInt(localStorage.getItem(LEGACY_LINE_KEY) || "", 10);
@@ -1626,6 +1640,7 @@
     let autoResumeEnabled = saved.autoResumeEnabled;
     let videoHidden = saved.videoHidden;
     let awayPauseMin = saved.awayPauseMin;
+    let leftAssistEnabled = saved.leftAssistEnabled;
 
     // =========================================
     // IndexedDB Dual-Mirror Persistence (iPadOS Home Screen App Protection)
@@ -1669,7 +1684,8 @@
             postureEnabled,
             autoResumeEnabled,
             videoHidden,
-            awayPauseMin
+            awayPauseMin,
+            leftAssistEnabled
           }
         }, "snapshot");
       } catch (_) {}
@@ -1759,7 +1775,8 @@
           postureEnabled,
           autoResumeEnabled,
           videoHidden,
-          awayPauseMin
+          awayPauseMin,
+          leftAssistEnabled
         }));
       } catch (_) {}
       if (!skipMirror) scheduleIDBMirror();
@@ -2900,7 +2917,8 @@
           postureEnabled,
           autoResumeEnabled,
           videoHidden,
-          awayPauseMin
+          awayPauseMin,
+          leftAssistEnabled
         }
       };
     }
@@ -2941,6 +2959,7 @@
         if (typeof s.autoResumeEnabled === "boolean") autoResumeEnabled = s.autoResumeEnabled;
         if (typeof s.videoHidden === "boolean") videoHidden = s.videoHidden;
         if (s.awayPauseMin !== undefined) awayPauseMin = sanitizeAwayMin(s.awayPauseMin);
+        if (typeof s.leftAssistEnabled === "boolean") leftAssistEnabled = s.leftAssistEnabled;
         syncControlUi();
         saveSettings();
       }
@@ -3204,7 +3223,7 @@
     let prevFaceCenter = null;
     let lastHeadTopPoint = null;
     let lastTimestamp = 0;
-    let headBox = { x: 0.17, y: 0.04, w: 0.66, h: 0.56 };
+    let headBox = { x: 0.17, y: 0.04, w: 0.66, h: 0.44 };
 
     // =========================================
     // Close-up Skin-Tone Wiggle Detector (Zero-False-Positive + Strict Gray Rejection)
@@ -3229,29 +3248,41 @@
     let bgInitialized = false;
     let wiggleWarmupFrames = 0;
     let wiggleStreak = 0;
+    let peekStreak = 0;
+    let leftArmStreak = 0;
+    let lastLeftCueMs = 0;
     let headMoveCooldownUntil = 0;
     let smoothFace = null;
     let prevFaceSize = null;
     const skinProfile = { cb: 110, cr: 147, ready: false };
     let lastWiggleMarkers = [];
+    let lastLeftArmMarkers = [];
+    let lastLeftArmBox = null;
+    let lastLeftArmActive = false;
 
     function resetCloseUpDetector() {
       prevWorkData = null;
       bgInitialized = false;
       wiggleWarmupFrames = 0;
       wiggleStreak = 0;
+      peekStreak = 0;
+      leftArmStreak = 0;
+      lastLeftCueMs = 0;
       headMoveCooldownUntil = 0;
       prevFaceCenter = null;
       prevFaceSize = null;
       smoothFace = null;
       lastWiggleMarkers = [];
+      lastLeftArmMarkers = [];
+      lastLeftArmBox = null;
+      lastLeftArmActive = false;
     }
 
-    // 회색·무채색(검정/진회색/회색/연회색/흰색) 엄격 차단
+    // 회색·검정·은색(무채색 볼펜 포함) 엄격 차단
     function isGrayOrAchromatic(r, g, b) {
       const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
       const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
-      if (maxC < 48 || minC > 235) return true;
+      if (maxC < 68 || minC > 235) return true;
       const chroma = maxC - minC;
       if (chroma < CONFIG.GRAY_CHROMA_MIN) return true;
       if ((chroma / maxC) < CONFIG.GRAY_SAT_MIN) return true;
@@ -3267,17 +3298,74 @@
 
     function isSkinNonGray(r, g, b) {
       if (isGrayOrAchromatic(r, g, b)) return false;
-      // 피부색은 항상 R이 B보다 뚜렷하게 높고 따뜻한 톤 (회색·청회색·초록·파랑 원천 차단)
-      if (r <= b + 16 || r < g - 2) return false;
+      // 피부색은 노란 조명 반사 회색/검정 볼펜보다 붉은기(Cr, R-G, R-B)가 뚜렷함
+      if (r <= b + 20 || r < g + 2) return false;
       const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
       const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-      if (cb < 76 || cb > 125 || cr < 134 || cr > 177) return false;
+      if (cb < 76 || cb > 124 || cr < 138 || cr > 177) return false;
       if (skinProfile.ready) {
-        if (Math.abs(cb - skinProfile.cb) > 20 || Math.abs(cr - skinProfile.cr) > 22) {
+        if (Math.abs(cb - skinProfile.cb) > 16 || Math.abs(cr - skinProfile.cr) > 15) {
           return false;
         }
       }
       return true;
+    }
+
+    // 그늘진 왼손 손가락 전용 피부색 판별 (회색·검정·은색 볼펜은 여전히 엄격 차단)
+    function isShadowedSkin(r, g, b) {
+      const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      if (maxC < 52 || minC > 235) return false;
+      const chroma = maxC - minC;
+      if (chroma < 22 || (chroma / maxC) < 0.16) return false;
+      if (r <= b + 16 || r < g) return false;
+      const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+      const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+      const dCb = cb - 128;
+      const dCr = cr - 128;
+      if ((dCb * dCb + dCr * dCr) < 169) return false;
+      if (cb < 74 || cb > 125 || cr < 138 || cr > 177) return false;
+      if (skinProfile.ready) {
+        if (Math.abs(cb - skinProfile.cb) > 20 || Math.abs(cr - skinProfile.cr) > 19) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function getLeftArmZone(faceRef) {
+      if (!faceRef || !leftAssistEnabled) return null;
+      // video/canvas에 scaleX(-1) 미러가 적용되어 있으므로 화면 맨왼쪽 = 원본 좌표 오른쪽 끝(x -> 1.0)
+      const faceScreenLeft = faceRef.x + faceRef.w;
+      if (faceScreenLeft >= 0.94) return null;
+      let zx0 = Math.max(faceScreenLeft + faceRef.w * 0.14, 0.72);
+      zx0 = Math.min(zx0, 0.88);
+      zx0 = Math.max(zx0, faceScreenLeft + 0.03);
+      const zx1 = 1.0;
+      const zy0 = Math.max(0.04, faceRef.y - faceRef.h * 0.35);
+      const zy1 = Math.min(0.86, faceRef.y + faceRef.h * 1.15);
+      if (zx1 - zx0 < 0.05 || zy1 - zy0 < 0.10) return null;
+      return { x: zx0, y: zy0, w: zx1 - zx0, h: zy1 - zy0 };
+    }
+
+    function sampleLandmarkColor(data, normX, normY, allowShadow = false) {
+      const cx = Math.max(0, Math.min(WORK_W - 1, Math.round(normX * (WORK_W - 1))));
+      const cy = Math.max(0, Math.min(WORK_H - 1, Math.round(normY * (WORK_H - 1))));
+      let skinPx = 0, grayPx = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const y = cy + dy;
+        if (y < 0 || y >= WORK_H) continue;
+        const rowOff = y * WORK_W;
+        for (let dx = -1; dx <= 1; dx++) {
+          const x = cx + dx;
+          if (x < 0 || x >= WORK_W) continue;
+          const idx = (rowOff + x) * 4;
+          const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+          if (isSkinNonGray(r, g, b) || (allowShadow && isShadowedSkin(r, g, b))) skinPx++;
+          else if (isGrayOrAchromatic(r, g, b)) grayPx++;
+        }
+      }
+      return { skinPx, grayPx };
     }
 
     function calibrateSkinFromFace(data, rawFace) {
@@ -3292,10 +3380,10 @@
           const i = (y * WORK_W + x) * 4;
           const r = data[i], g = data[i + 1], b = data[i + 2];
           if (isGrayOrAchromatic(r, g, b)) continue;
-          if (r <= b + 16 || r < g - 2) continue;
+          if (r <= b + 20 || r < g + 2) continue;
           const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
           const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-          if (cb >= 77 && cb <= 124 && cr >= 134 && cr <= 176) {
+          if (cb >= 77 && cb <= 124 && cr >= 138 && cr <= 176) {
             sumCb += cb;
             sumCr += cr;
             cnt++;
@@ -3318,6 +3406,8 @@
 
     function detectCloseUpSkinWiggle(currData, rawFace, box, headShift, headSizeShift, nowMs) {
       lastWiggleMarkers = [];
+      lastLeftArmMarkers = [];
+      lastLeftArmActive = false;
       if (!currData) return false;
 
       // 첫 프레임: 픽셀별 정지 배경(얼굴/벽/머리카락) 초기화
@@ -3331,6 +3421,9 @@
         bgInitialized = true;
         wiggleWarmupFrames = 0;
         wiggleStreak = 0;
+        peekStreak = 0;
+        leftArmStreak = 0;
+        lastLeftCueMs = 0;
         return false;
       }
 
@@ -3355,10 +3448,13 @@
       const aeBgG = sampleCnt ? dGBg / sampleCnt : 0;
       const aeBgB = sampleCnt ? dBBg / sampleCnt : 0;
 
-      // 고개가 실제로 움직이거나 카메라 거리가 바뀌면 0.5초간 근접 움직임 무시 (배경 재적응)
-      if (headShift > 0.018 || headSizeShift > 0.022) {
-        headMoveCooldownUntil = nowMs + 500;
+      // 고개가 실제로 움직이거나 카메라 거리가 바뀌면 0.55초간 근접/팔뚝 감지 무시 (배경 재적응)
+      if (headShift > 0.016 || headSizeShift > 0.020) {
+        headMoveCooldownUntil = nowMs + 550;
         wiggleStreak = 0;
+        peekStreak = 0;
+        leftArmStreak = 0;
+        lastLeftCueMs = 0;
       }
       const inCooldown = nowMs < headMoveCooldownUntil;
 
@@ -3385,109 +3481,257 @@
           bgB[p] = bgB[p] * 0.75 + currData[idx + 2] * 0.25;
         }
         wiggleStreak = 0;
+        peekStreak = 0;
+        leftArmStreak = 0;
         return false;
       }
 
       const faceRef = smoothFace || rawFace;
       if (!faceRef) {
         wiggleStreak = 0;
+        peekStreak = 0;
+        leftArmStreak = 0;
+        lastLeftArmBox = null;
         return false;
       }
+
+      const leftZone = getLeftArmZone(faceRef);
+      lastLeftArmBox = leftZone;
 
       const gx0 = Math.max(0, Math.floor(box.x * WORK_W));
       const gx1 = Math.min(WORK_W - 1, Math.ceil((box.x + box.w) * WORK_W));
       const gy0 = Math.max(0, Math.floor(box.y * WORK_H));
       const gy1 = Math.min(WORK_H - 1, Math.ceil((box.y + box.h) * WORK_H));
 
-      // 본인 얼굴·이마·귀·턱·목 전체를 넉넉히 제외 (가만히 있거나 표정/숨쉴 때 오감지 0%)
+      const lx0 = leftZone ? Math.max(0, Math.floor(leftZone.x * WORK_W)) : WORK_W;
+      const lx1 = leftZone ? Math.min(WORK_W - 1, Math.ceil((leftZone.x + leftZone.w) * WORK_W)) : -1;
+      const ly0 = leftZone ? Math.max(0, Math.floor(leftZone.y * WORK_H)) : WORK_H;
+      const ly1 = leftZone ? Math.min(WORK_H - 1, Math.ceil((leftZone.y + leftZone.h) * WORK_H)) : -1;
+
+      const sx0 = Math.min(gx0, lx0);
+      const sx1 = Math.max(gx1, lx1);
+      const sy0 = Math.min(gy0, ly0);
+      const sy1 = Math.max(gy1, ly1);
+
+      // 얼굴 내부(눈·코·볼·입)만 제외 -> 헤어라인·정수리·옆머리의 깜빡 손가락 감시 복원
       const fcx = faceRef.x + faceRef.w * 0.5;
-      const fcy = faceRef.y + faceRef.h * 0.46;
-      const frx = Math.max(0.04, faceRef.w * 0.68);
-      const fry = Math.max(0.04, faceRef.h * 0.66);
-      const neckTopY = faceRef.y + faceRef.h * 0.82;
-      const neckHalfW = faceRef.w * 0.95;
+      const fcy = faceRef.y + faceRef.h * 0.52;
+      const frx = Math.max(0.04, faceRef.w * 0.56);
+      const fry = Math.max(0.04, faceRef.h * 0.52);
+      const neckTopY = faceRef.y + faceRef.h * 0.80;
+      const neckHalfW = faceRef.w * 0.90;
 
       const cellWiggle = new Uint16Array(GRID_LEN);
+      const cellPenMove = new Uint16Array(GRID_LEN);
+      const cellPeek = new Uint16Array(GRID_LEN);
+      const cellLeftDark = new Uint16Array(GRID_LEN);
+      const cellLeftAny = new Uint16Array(GRID_LEN);
+      let peekMotionPx = 0;
 
-      for (let y = gy0; y <= gy1; y++) {
+      for (let y = sy0; y <= sy1; y++) {
         const ny = (y + 0.5) / WORK_H;
         const dyOval = (ny - fcy) / fry;
         const dyOvalSq = dyOval * dyOval;
         const rowOff = y * WORK_W;
         const cellRow = (y >> 3) * GRID_COLS;
+        const inHeadY = (y >= gy0 && y <= gy1);
+        const inLeftY = (leftZone !== null && y >= ly0 && y <= ly1);
 
-        for (let x = gx0; x <= gx1; x++) {
+        for (let x = sx0; x <= sx1; x++) {
+          const inHead = inHeadY && x >= gx0 && x <= gx1;
+          const inLeft = inLeftY && x >= lx0 && x <= lx1;
+          if (!inHead && !inLeft) continue;
+
           const p = rowOff + x;
           const idx = p * 4;
           const r = currData[idx];
           const g = currData[idx + 1];
           const b = currData[idx + 2];
 
-          const diffPrev =
-            Math.abs((r - aePrevR) - prevWorkData[idx]) +
-            Math.abs((g - aePrevG) - prevWorkData[idx + 1]) +
-            Math.abs((b - aePrevB) - prevWorkData[idx + 2]);
+          const pr = prevWorkData[idx];
+          const pg = prevWorkData[idx + 1];
+          const pb = prevWorkData[idx + 2];
 
-          // 정지하거나 고개 이동 쿨다운 중인 픽셀은 배경 모델에 천천히 흡수
-          if (inCooldown || diffPrev < 35) {
-            const bgAlpha = inCooldown ? 0.25 : 0.08;
+          const diffPrev =
+            Math.abs((r - aePrevR) - pr) +
+            Math.abs((g - aePrevG) - pg) +
+            Math.abs((b - aePrevB) - pb);
+
+          const diffBg =
+            Math.abs((r - aeBgR) - bgR[p]) +
+            Math.abs((g - aeBgG) - bgG[p]) +
+            Math.abs((b - aeBgB) - bgB[p]);
+
+          const nx = (x + 0.5) / WORK_W;
+          const dxOval = (nx - fcx) / frx;
+          const inFaceOval = (dxOval * dxOval + dyOvalSq <= 1.0);
+          const inNeck = (ny > neckTopY && Math.abs(nx - fcx) < neckHalfW);
+          const cIdx = cellRow + (x >> 3);
+
+          const isLeftOrTopSide = (nx >= fcx - faceRef.w * 0.25) || (ny <= faceRef.y + faceRef.h * 0.15);
+          const isCurrSkin = isSkinNonGray(r, g, b) || (leftAssistEnabled && isLeftOrTopSide && isShadowedSkin(r, g, b));
+          const bgWasSkin = isSkinNonGray(bgR[p], bgG[p], bgB[p]);
+
+          // 진행 중인 손가락(새 피부색) 또는 맨왼쪽 팔뚝(배경 대비 큰 변화) 픽셀은 배경에 흡수하지 않음
+          const isForeignHeadSkin = inHead && !inFaceOval && !inNeck && isCurrSkin && !bgWasSkin && diffBg >= CONFIG.PEEK_BG_DIFF_TH;
+          const isForeignLeftObj = inLeft && !inFaceOval && !inNeck && diffBg >= CONFIG.LEFT_ARM_BG_DIFF_TH;
+
+          if (inCooldown || (diffPrev < 35 && !isForeignHeadSkin && !isForeignLeftObj)) {
+            const bgAlpha = inCooldown ? 0.28 : 0.08;
             bgR[p] = bgR[p] * (1 - bgAlpha) + r * bgAlpha;
             bgG[p] = bgG[p] * (1 - bgAlpha) + g * bgAlpha;
             bgB[p] = bgB[p] * (1 - bgAlpha) + b * bgAlpha;
           }
 
-          if (inCooldown) continue;
-          if (diffPrev < CONFIG.WIGGLE_DIFF_TH) continue;
+          if (inCooldown || inFaceOval || inNeck) continue;
 
-          const nx = (x + 0.5) / WORK_W;
-          // 얼굴·이마·귀 제외
-          const dxOval = (nx - fcx) / frx;
-          if (dxOval * dxOval + dyOvalSq <= 1.0) continue;
-          // 턱 아래 목·어깨 피부 제외
-          if (ny > neckTopY && Math.abs(nx - fcx) < neckHalfW) continue;
+          // 1) 맨왼쪽 팔뚝(검정 맨투맨 등) 진입 감지
+          if (inLeft && diffBg >= CONFIG.LEFT_ARM_BG_DIFF_TH) {
+            const currLuma = 0.299 * r + 0.587 * g + 0.114 * b;
+            const bgLuma = 0.299 * bgR[p] + 0.587 * bgG[p] + 0.114 * bgB[p];
+            const adjBgLuma = bgLuma + (0.299 * aeBgR + 0.587 * aeBgG + 0.114 * aeBgB);
+            if (currLuma <= CONFIG.LEFT_ARM_DARK_LUMA_MAX && (adjBgLuma - currLuma) >= CONFIG.LEFT_ARM_DARK_DROP_MIN) {
+              cellLeftDark[cIdx]++;
+            }
+            if (diffBg >= CONFIG.LEFT_ARM_BG_DIFF_TH + 10) {
+              cellLeftAny[cIdx]++;
+            }
+          }
 
-          // 회색·무채색·비피부색 즉시 차단
-          if (!isSkinNonGray(r, g, b)) continue;
+          // 2) 머리 주변 감지 (근접 꾸물거림 + 왼손 깜빡 손가락)
+          if (inHead) {
+            if (isForeignHeadSkin) {
+              if (!(isGrayOrAchromatic(pr, pg, pb) && diffBg < 85)) {
+                cellPeek[cIdx]++;
+                if (diffPrev >= 40) peekMotionPx++;
+              }
+            }
 
-          // 정지 배경(원래 있던 벽/가구/머리카락)과도 뚜렷하게 다른 새 피부색이어야 통과
-          const diffBg =
-            Math.abs((r - aeBgR) - bgR[p]) +
-            Math.abs((g - aeBgG) - bgG[p]) +
-            Math.abs((b - aeBgB) - bgB[p]);
-          if (diffBg < CONFIG.WIGGLE_BG_DIFF_TH) continue;
-
-          cellWiggle[cellRow + (x >> 3)]++;
+            if (diffPrev >= CONFIG.WIGGLE_DIFF_TH) {
+              if (isGrayOrAchromatic(r, g, b)) {
+                if (!isSkinNonGray(pr, pg, pb)) {
+                  cellPenMove[cIdx]++;
+                }
+              } else if (isCurrSkin && diffBg >= CONFIG.WIGGLE_BG_DIFF_TH) {
+                if (!(isGrayOrAchromatic(pr, pg, pb) && diffBg < 80)) {
+                  cellWiggle[cIdx]++;
+                }
+              }
+            }
+          }
         }
       }
 
       if (inCooldown) {
         wiggleStreak = 0;
+        peekStreak = 0;
+        leftArmStreak = 0;
         return false;
       }
 
+      // (A) 기존 근접 피부 꾸물거림 판정
       let validWiggleTotal = 0;
+      let totalPenMove = 0;
       let maxCellWiggle = 0;
-      const activeCells = [];
+      const activeWiggleCells = [];
       for (let c = 0; c < GRID_LEN; c++) {
-        if (cellWiggle[c] >= 4) {
+        totalPenMove += cellPenMove[c];
+        if (cellWiggle[c] >= 4 && cellPenMove[c] < cellWiggle[c]) {
           validWiggleTotal += cellWiggle[c];
           if (cellWiggle[c] > maxCellWiggle) maxCellWiggle = cellWiggle[c];
-          activeCells.push(c);
+          activeWiggleCells.push(c);
+        }
+      }
+      const wiggleMatched =
+        validWiggleTotal >= CONFIG.WIGGLE_MIN_PIXELS &&
+        maxCellWiggle >= CONFIG.WIGGLE_MIN_CELL_PX &&
+        totalPenMove < validWiggleTotal * 1.3;
+
+      if (wiggleMatched) wiggleStreak = Math.min(10, wiggleStreak + 1);
+      else wiggleStreak = 0;
+
+      // (B) 머리 주변 깜빡 손가락 판정 (머리카락/배경 위 새 피부색)
+      let peekTotal = 0;
+      let maxPeekCell = 0;
+      const activePeekCells = [];
+      for (let c = 0; c < GRID_LEN; c++) {
+        if (cellPeek[c] >= CONFIG.PEEK_MIN_CELL_PX && cellPenMove[c] <= cellPeek[c]) {
+          peekTotal += cellPeek[c];
+          if (cellPeek[c] > maxPeekCell) maxPeekCell = cellPeek[c];
+          activePeekCells.push(c);
+        }
+      }
+      const peekFrameMatched =
+        leftAssistEnabled &&
+        peekTotal >= CONFIG.PEEK_MIN_PIXELS &&
+        maxPeekCell >= CONFIG.PEEK_MIN_CELL_PX &&
+        totalPenMove < peekTotal * 1.4;
+
+      if (peekFrameMatched) peekStreak = Math.min(10, peekStreak + 1);
+      else peekStreak = 0;
+
+      // (C) 맨왼쪽 팔뚝(검정 맨투맨 등) 진입 판정
+      let leftDarkTotal = 0, leftDarkCells = 0, maxLeftDark = 0;
+      let leftAnyTotal = 0, leftAnyCells = 0, maxLeftAny = 0;
+      const activeLeftCells = [];
+      if (leftZone) {
+        for (let c = 0; c < GRID_LEN; c++) {
+          if (cellLeftDark[c] >= 4) {
+            leftDarkTotal += cellLeftDark[c];
+            leftDarkCells++;
+            if (cellLeftDark[c] > maxLeftDark) maxLeftDark = cellLeftDark[c];
+            activeLeftCells.push(c);
+          } else if (cellLeftAny[c] >= 5) {
+            activeLeftCells.push(c);
+          }
+          if (cellLeftAny[c] >= 5) {
+            leftAnyTotal += cellLeftAny[c];
+            leftAnyCells++;
+            if (cellLeftAny[c] > maxLeftAny) maxLeftAny = cellLeftAny[c];
+          }
+        }
+      }
+      const leftArmFrameMatched =
+        leftAssistEnabled && leftZone !== null && (
+          (leftDarkTotal >= CONFIG.LEFT_ARM_DARK_MIN_PX && (leftDarkCells >= 2 || maxLeftDark >= 9)) ||
+          (leftAnyTotal >= CONFIG.LEFT_ARM_ANY_MIN_PX && (leftAnyCells >= 2 || maxLeftAny >= 12))
+        );
+
+      if (leftArmFrameMatched) leftArmStreak = Math.min(10, leftArmStreak + 1);
+      else leftArmStreak = 0;
+
+      const wiggleConfirmed = wiggleStreak >= CONFIG.WIGGLE_STREAK_REQ;
+      // 손가락이 2프레임 이상 보이거나, 뚜렷한 진입 움직임과 함께 8픽셀 이상 보이거나, 왼쪽 팔뚝과 함께 포착되면 인정
+      const peekConfirmed = peekFrameMatched && (
+        peekStreak >= 2 ||
+        (peekMotionPx >= 4 && peekTotal >= 8) ||
+        leftArmFrameMatched
+      );
+      const leftArmConfirmed = leftArmStreak >= 2;
+
+      if (peekConfirmed || leftArmConfirmed) {
+        lastLeftCueMs = nowMs;
+      }
+
+      const bridgedLeftTouch =
+        leftAssistEnabled &&
+        lastLeftCueMs > 0 &&
+        (nowMs - lastLeftCueMs) <= CONFIG.LEFT_BRIDGE_MS;
+
+      if (leftArmConfirmed || (leftArmFrameMatched && bridgedLeftTouch)) {
+        lastLeftArmActive = true;
+        for (const c of activeLeftCells) {
+          const cx = c % GRID_COLS;
+          const cy = Math.floor(c / GRID_COLS);
+          lastLeftArmMarkers.push({
+            x: ((cx + 0.5) * CELL_SIZE) / WORK_W,
+            y: ((cy + 0.5) * CELL_SIZE) / WORK_H
+          });
         }
       }
 
-      const frameMatched =
-        validWiggleTotal >= CONFIG.WIGGLE_MIN_PIXELS &&
-        maxCellWiggle >= CONFIG.WIGGLE_MIN_CELL_PX;
-
-      if (frameMatched) {
-        wiggleStreak = Math.min(10, wiggleStreak + 1);
-      } else {
-        wiggleStreak = 0;
-      }
-
-      if (wiggleStreak >= CONFIG.WIGGLE_STREAK_REQ) {
-        for (const c of activeCells) {
+      if (wiggleConfirmed) {
+        for (const c of activeWiggleCells) {
           const cx = c % GRID_COLS;
           const cy = Math.floor(c / GRID_COLS);
           lastWiggleMarkers.push({
@@ -3495,10 +3739,18 @@
             y: ((cy + 0.5) * CELL_SIZE) / WORK_H
           });
         }
-        return true;
+      } else if (peekConfirmed) {
+        for (const c of activePeekCells) {
+          const cx = c % GRID_COLS;
+          const cy = Math.floor(c / GRID_COLS);
+          lastWiggleMarkers.push({
+            x: ((cx + 0.5) * CELL_SIZE) / WORK_W,
+            y: ((cy + 0.5) * CELL_SIZE) / WORK_H
+          });
+        }
       }
 
-      return false;
+      return wiggleConfirmed || peekConfirmed || leftArmConfirmed || bridgedLeftTouch;
     }
 
     function syncControlUi() {
@@ -3525,6 +3777,9 @@
       hideVideoBtn.classList.toggle("active", videoHidden);
       stage.classList.toggle("video-hidden", videoHidden);
       stage.classList.toggle("compact", videoHidden);
+
+      leftAssistBtn.textContent = "왼손 보정: " + (leftAssistEnabled ? "ON" : "OFF");
+      leftAssistBtn.classList.toggle("active", leftAssistEnabled);
     }
 
     function setPostureLinePct(pct) {
@@ -4013,7 +4268,12 @@
       resetTracker(slouchState);
       lastSlouchSeenMs = 0;
       wiggleStreak = 0;
+      peekStreak = 0;
+      leftArmStreak = 0;
+      lastLeftCueMs = 0;
       lastWiggleMarkers = [];
+      lastLeftArmMarkers = [];
+      lastLeftArmActive = false;
       currentFps = CONFIG.FPS_IDLE;
     }
 
@@ -4058,9 +4318,9 @@
             },
             runningMode: "VIDEO",
             numHands: 2,
-            minHandDetectionConfidence: 0.38,
-            minHandPresenceConfidence: 0.38,
-            minTrackingConfidence: 0.35
+            minHandDetectionConfidence: 0.45,
+            minHandPresenceConfidence: 0.45,
+            minTrackingConfidence: 0.40
           }
         );
         faceDetector = await createWithFallback(
@@ -4367,15 +4627,22 @@
       renderCalendar();
     }
 
-    function getExpandedHeadBox(raw) {
+    function getExpandedHeadBox(raw, mouthNormY = null) {
       const scale = CONFIG.HEAD_MARGIN;
       const cx = raw.x + raw.w / 2;
       const cy = raw.y + raw.h / 2;
-      // 양옆 각각 110%(1.1배), 위로만 130%(1.3배), 아래쪽은 기존 유지
+      // 오른쪽(펜 방향) 110%, 화면 왼쪽(원본 right, 사각지대)은 왼손 보정 ON 시 135%, 위로 130%, 아래는 밑입술 위
       const left = Math.max(0, cx - raw.w * CONFIG.HEAD_SIDE_EXPAND * scale);
-      const right = Math.min(1, cx + raw.w * CONFIG.HEAD_SIDE_EXPAND * scale);
+      const screenLeftExpand = leftAssistEnabled ? CONFIG.HEAD_LEFT_EXPAND : CONFIG.HEAD_SIDE_EXPAND;
+      const right = Math.min(1, cx + raw.w * screenLeftExpand * scale);
       const top = Math.max(0, cy - raw.h * CONFIG.HEAD_TOP_EXPAND * scale);
-      const bottom = Math.min(1, cy + raw.h * CONFIG.HEAD_BOTTOM_EXTENT * scale);
+      let bottom = cy + raw.h * CONFIG.HEAD_BOTTOM_EXTENT * scale;
+      if (typeof mouthNormY === "number" && !isNaN(mouthNormY)) {
+        const minBottom = raw.y + raw.h * 0.58;
+        const maxBottom = raw.y + raw.h * 0.80;
+        bottom = Math.max(minBottom, Math.min(maxBottom, mouthNormY));
+      }
+      bottom = Math.min(1, bottom);
       return {
         x: left,
         y: top,
@@ -4449,13 +4716,22 @@
         let headSizeShift = 0;
         const faceRes = faceDetector.detectForVideo(video, ts);
         if (faceRes.detections && faceRes.detections.length > 0) {
-          const b = faceRes.detections[0].boundingBox;
+          const det0 = faceRes.detections[0];
+          const b = det0.boundingBox;
           const rawFace = {
             x: b.originX / vw,
             y: b.originY / vh,
             w: b.width / vw,
             h: b.height / vh
           };
+          // BlazeFace keypoints[3] = 입 중앙 (밑입술 바로 위)
+          let mouthNormY = null;
+          if (det0.keypoints && det0.keypoints.length > 3 && det0.keypoints[3]) {
+            const ky = det0.keypoints[3].y;
+            if (typeof ky === "number") {
+              mouthNormY = ky > 1 ? (ky / vh) : ky;
+            }
+          }
           const fcx = rawFace.x + rawFace.w * 0.5;
           const fcy = rawFace.y + rawFace.h * 0.5;
           if (prevFaceCenter) {
@@ -4467,7 +4743,7 @@
           prevFaceCenter = { x: fcx, y: fcy };
           prevFaceSize = { w: rawFace.w, h: rawFace.h };
           lastRawFace = rawFace;
-          headBox = getExpandedHeadBox(rawFace);
+          headBox = getExpandedHeadBox(rawFace, mouthNormY);
           lastHeadTopPoint = {
             x: rawFace.x + rawFace.w * 0.5,
             y: Math.max(0.01, rawFace.y - rawFace.h * CONFIG.CROWN_OFFSET_RATIO)
@@ -4502,7 +4778,59 @@
           }
         }
 
-        const personPresent = faceFound || hands.length > 0 || (closeUpWiggle && (nowMs - lastFaceSeen) < 15000);
+        // 회색·검정 볼펜 오인식 차단 + 화면 왼쪽/정수리 그늘진 손가락 보정
+        const validHands = [];
+        let mpTouching = false;
+        const faceMidX = lastRawFace ? (lastRawFace.x + lastRawFace.w * 0.5) : 0.5;
+        const faceMidY = lastRawFace ? (lastRawFace.y + lastRawFace.h * 0.45) : 0.45;
+        for (const lmList of hands) {
+          let totalSkinPts = 0;
+          let inBoxPts = 0;
+          let inBoxSkinPts = 0;
+          let inBoxGrayOnlyPts = 0;
+          let inLeftOrTopPts = 0;
+
+          for (const pt of lmList) {
+            const inBox = (
+              pt.x >= headBox.x && pt.x <= headBox.x + headBox.w &&
+              pt.y >= headBox.y && pt.y <= headBox.y + headBox.h
+            );
+            const onLeftOrTop = leftAssistEnabled && (pt.x > faceMidX || pt.y < faceMidY);
+            if (inBox) {
+              inBoxPts++;
+              if (onLeftOrTop) inLeftOrTopPts++;
+            }
+            if (currWorkData) {
+              const { skinPx, grayPx } = sampleLandmarkColor(currWorkData, pt.x, pt.y, onLeftOrTop);
+              if (skinPx >= 1) {
+                totalSkinPts++;
+                if (inBox) inBoxSkinPts++;
+              } else if (inBox && grayPx >= 5) {
+                inBoxGrayOnlyPts++;
+              }
+            }
+          }
+
+          // 화면 왼쪽·정수리 쪽에 일부 손가락만 살짝 보일 때는 2개 이상, 오른쪽(펜 방향)은 4개 이상 피부색 요구
+          const isLeftTopPartial = leftAssistEnabled && inLeftOrTopPts >= 2 && inBoxSkinPts >= 1;
+          const isRealSkinHand = !currWorkData || totalSkinPts >= 4 || (isLeftTopPartial && totalSkinPts >= 2);
+          if (!isRealSkinHand) continue;
+
+          validHands.push(lmList);
+          if (inBoxPts >= 2) {
+            if (!currWorkData) {
+              mpTouching = true;
+            } else {
+              // 머리 범위 안으로 들어온 부분이 회색·검정 볼펜 끝뿐이라면 제외, 실제 피부색이 1개 이상 확인될 때만 감지
+              const penTipOnly = !isLeftTopPartial && (inBoxGrayOnlyPts >= 3 && inBoxSkinPts <= 1 && inBoxGrayOnlyPts >= inBoxPts * 0.65);
+              if (inBoxSkinPts >= 1 && !penTipOnly) {
+                mpTouching = true;
+              }
+            }
+          }
+        }
+
+        const personPresent = faceFound || validHands.length > 0 || (closeUpWiggle && (nowMs - lastFaceSeen) < 15000);
         if (personPresent) {
           lastPresenceMs = nowMs;
           unseenAddedByDay = {};
@@ -4532,19 +4860,6 @@
           return;
         }
 
-        let mpTouching = false;
-        for (const lmList of hands) {
-          for (const pt of lmList) {
-            if (
-              pt.x >= headBox.x && pt.x <= headBox.x + headBox.w &&
-              pt.y >= headBox.y && pt.y <= headBox.y + headBox.h
-            ) {
-              mpTouching = true;
-              break;
-            }
-          }
-          if (mpTouching) break;
-        }
         const touching = mpTouching || closeUpWiggle;
 
         let slouching = false;
@@ -4569,7 +4884,7 @@
           (touchState.endedAtMs !== null && (nowMs - touchState.endedAtMs) <= CONFIG.RESUME_WINDOW_MS) ||
           (slouchState.endedAtMs !== null && (nowMs - slouchState.endedAtMs) <= CONFIG.RESUME_WINDOW_MS)
         );
-        currentFps = (!isPowerSave || hands.length > 0 || touching || slouching || hasPendingCarry)
+        currentFps = (!isPowerSave || validHands.length > 0 || touching || slouching || hasPendingCarry)
           ? CONFIG.FPS_ACTIVE
           : CONFIG.FPS_IDLE;
 
@@ -4704,11 +5019,32 @@
           }
 
           ctx.fillStyle = touching ? "#f87171" : "#facc15";
-          for (const lmList of hands) {
+          for (const lmList of validHands) {
             for (let i = 0; i < lmList.length; i += 4) {
               const pt = lmList[i];
               ctx.beginPath();
               ctx.arc(pt.x * vw, pt.y * vh, 4, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          if (leftAssistEnabled && lastLeftArmBox) {
+            ctx.save();
+            ctx.lineWidth = lastLeftArmActive ? 3 : 2;
+            ctx.strokeStyle = lastLeftArmActive ? "#ef4444" : "rgba(168, 85, 247, 0.72)";
+            ctx.setLineDash([6, 4]);
+            ctx.strokeRect(
+              lastLeftArmBox.x * vw,
+              lastLeftArmBox.y * vh,
+              lastLeftArmBox.w * vw,
+              lastLeftArmBox.h * vh
+            );
+            ctx.restore();
+          }
+          if (lastLeftArmMarkers.length > 0) {
+            ctx.fillStyle = "rgba(192, 132, 252, 0.9)";
+            for (const mk of lastLeftArmMarkers) {
+              ctx.beginPath();
+              ctx.arc(mk.x * vw, mk.y * vh, 5, 0, Math.PI * 2);
               ctx.fill();
             }
           }
@@ -4801,6 +5137,20 @@
       syncControlUi();
       saveSettings();
       if (videoHidden) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    });
+
+    leftAssistBtn.addEventListener("click", () => {
+      leftAssistEnabled = !leftAssistEnabled;
+      if (!leftAssistEnabled) {
+        peekStreak = 0;
+        leftArmStreak = 0;
+        lastLeftCueMs = 0;
+        lastLeftArmBox = null;
+        lastLeftArmActive = false;
+        lastLeftArmMarkers = [];
+      }
+      syncControlUi();
+      saveSettings();
     });
 
     dimBtn.addEventListener("click", () => {
