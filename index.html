@@ -1002,10 +1002,10 @@
       WIGGLE_MIN_PIXELS: 16,        // 최소 피부-움직임 픽셀 수
       WIGGLE_MIN_CELL_PX: 6,        // 단일 셀 내 최소 밀집 픽셀 수 (산발 노이즈 차단)
       WIGGLE_STREAK_REQ: 2,         // 2연속 프레임 확인 (단발 튐 차단)
-      UPPER_SKIN_MIN_PX: 8,         // 눈썹 위 손/손가락 최소 픽셀 수 (정지·움직임 모두 포착)
-      UPPER_SKIN_MIN_CELL: 4,       // 눈썹 위 단일 셀 최소 밀집 픽셀 수
-      UPPER_HAIR_BG_DIFF: 38,       // 머리카락(어두운 배경) 위 새 손/손가락 변화량 임계값
-      UPPER_WALL_BG_DIFF: 46,       // 밝은 배경(벽) 위 새 손/손가락 변화량 임계값
+      UPPER_SKIN_MIN_PX: 10,        // 눈썹 위(이마 제외) 손/손가락 최소 픽셀 수
+      UPPER_SKIN_MIN_CELL: 5,       // 눈썹 위 단일 셀 최소 밀집 픽셀 수
+      UPPER_HAIR_BG_DIFF: 46,       // 머리카락(어두운 배경) 위 새 손/손가락 변화량 임계값
+      UPPER_WALL_BG_DIFF: 52,       // 밝은 배경(벽) 위 새 손/손가락 변화량 임계값
       UPPER_SIL_BG_DIFF: 58,        // 정수리 위 빈 공간 실루엣/소매 진입 변화량 임계값
       UPPER_SIL_MIN_PX: 16,         // 정수리 위 실루엣 최소 픽셀 수
       UPPER_SIL_MIN_CELL: 6,        // 정수리 위 실루엣 단일 셀 최소 픽셀 수
@@ -3242,6 +3242,7 @@
     let upperSkinStreak = 0;
     let upperSilStreak = 0;
     let lastUpperHitMs = 0;
+    let upperSkinFreezeSince = 0;
     let upperSilFreezeSince = 0;
     let headMoveCooldownUntil = 0;
     let smoothFace = null;
@@ -3259,6 +3260,7 @@
       upperSkinStreak = 0;
       upperSilStreak = 0;
       lastUpperHitMs = 0;
+      upperSkinFreezeSince = 0;
       upperSilFreezeSince = 0;
       headMoveCooldownUntil = 0;
       prevFaceCenter = null;
@@ -3405,6 +3407,7 @@
         upperSkinStreak = 0;
         upperSilStreak = 0;
         lastUpperHitMs = 0;
+        upperSkinFreezeSince = 0;
         upperSilFreezeSince = 0;
         if (rawFace) {
           bgFaceAnchor = { x: rawFace.x + rawFace.w * 0.5, y: rawFace.y + rawFace.h * 0.5, h: rawFace.h };
@@ -3462,6 +3465,7 @@
         upperSkinStreak = 0;
         upperSilStreak = 0;
         lastUpperHitMs = 0;
+        upperSkinFreezeSince = 0;
         upperSilFreezeSince = 0;
       }
       const inCooldown = nowMs < headMoveCooldownUntil;
@@ -3517,17 +3521,16 @@
       const scanY0 = Math.max(0, Math.floor(box.y * WORK_H));
       const scanY1 = Math.min(WORK_H - 1, Math.ceil((box.y + box.h) * WORK_H));
 
-      // 눈썹 아래(볼·입·턱·목) 제외 타원: 눈썹 위로 침범하지 않도록 fcy를 얼굴 하단 쪽으로 배치
-      const fcyLower = faceRef.y + faceRef.h * 0.56;
-      const frxLower = Math.max(0.04, faceRef.w * 0.66);
-      const fryLower = Math.max(0.04, faceRef.h * 0.54);
+      // 본인 얼굴·눈썹·맨이마 전체 보호 타원 (픽셀 감지기가 눈썹·이마 움직임을 손으로 오감지하는 현상 완전 차단)
+      // 타원 상단 = faceRef.y - 0.16*h (헤어라인 경계), 눈썹 양끝까지 110% 폭으로 안전 보호
+      // (이마·눈썹 위를 실제로 손으로 가리면 AI HandLandmarker가 직접 손 모양으로 감지함)
+      const fcyFace = faceRef.y + faceRef.h * 0.44;
+      const frxFace = Math.max(0.04, faceRef.w * 0.64);
+      const fryFace = Math.max(0.04, faceRef.h * 0.60);
       const neckTopY = faceRef.y + faceRef.h * 0.80;
       const neckHalfW = faceRef.w * 0.95;
 
-      // 본인 맨이마(눈썹~헤어라인 중앙) 정지 피부 오감지 방지 범위
-      const foreheadTopY = faceRef.y - faceRef.h * 0.04;
-      const foreheadHalfW = faceRef.w * 0.44;
-
+      const skinFreezeExpired = !mpAlreadyTouching && upperSkinFreezeSince > 0 && (nowMs - upperSkinFreezeSince) > 20000;
       const silFreezeExpired = upperSilFreezeSince > 0 && (nowMs - upperSilFreezeSince) > 15000;
 
       const cellUpperSkin = new Uint16Array(GRID_LEN);
@@ -3539,8 +3542,8 @@
       for (let y = scanY0; y <= scanY1; y++) {
         const ny = (y + 0.5) / WORK_H;
         const isAboveBrow = ny <= browY;
-        const dyLower = (ny - fcyLower) / fryLower;
-        const dyLowerSq = dyLower * dyLower;
+        const dyFace = (ny - fcyFace) / fryFace;
+        const dyFaceSq = dyFace * dyFace;
         const rowOff = y * WORK_W;
         const cellRow = (y >> 3) * GRID_COLS;
 
@@ -3572,32 +3575,32 @@
             Math.abs((g - aeBgG) - bgG[p]) +
             Math.abs((b - aeBgB) - bgB[p]);
 
+          const dxFace = (nx - fcx) / frxFace;
+          const inFaceOrBrow = (dxFace * dxFace + dyFaceSq <= 1.0);
           const cIdx = cellRow + (x >> 3);
 
+          // 본인 얼굴·눈썹·맨이마 내부는 항상 배경에 자연스럽게 적응시키고 픽셀 감지에서 완전 제외
+          if (inFaceOrBrow) {
+            if (inCooldown || diffPrev < 40) {
+              const bgAlpha = inCooldown ? 0.28 : 0.12;
+              bgR[p] = bgR[p] * (1 - bgAlpha) + r * bgAlpha;
+              bgG[p] = bgG[p] * (1 - bgAlpha) + g * bgAlpha;
+              bgB[p] = bgB[p] * (1 - bgAlpha) + b * bgAlpha;
+            }
+            continue;
+          }
+
           // ========================================
-          // ZONE 1: 눈썹 위 (y <= browY) — 손같은 형태/피부 적극 포착
+          // ZONE 1: 눈썹 위 머리카락·정수리·머리 바깥 구역 — 손같은 형태/피부 적극 포착
           // ========================================
           if (isAboveBrow) {
-            const inBareForehead = (ny >= foreheadTopY && Math.abs(nx - fcx) <= foreheadHalfW);
             const isHandSkin = isUpperHandSkin(r, g, b);
             const bgLuma = 0.299 * bgR[p] + 0.587 * bgG[p] + 0.114 * bgB[p];
-            const bgWasStrictSkin = isSkinNonGray(bgR[p], bgG[p], bgB[p]);
+            const bgWasSkin = isUpperHandSkin(bgR[p], bgG[p], bgB[p]);
             const reqBgDiff = bgLuma < 90 ? CONFIG.UPPER_HAIR_BG_DIFF : CONFIG.UPPER_WALL_BG_DIFF;
 
-            let isForeignSkin = false;
-            if (isHandSkin) {
-              if (inBareForehead) {
-                // 본인 이마 위는 정지 피부는 무시하되, 손이 덮어 명암/색이 크게 바뀌거나 움직이면 감지
-                if (diffBg >= 58 || (diffPrev >= 45 && diffBg >= 36)) {
-                  isForeignSkin = true;
-                }
-              } else {
-                // 헤어라인·정수리·머리 위·양옆: 원래 피부가 아니던 곳에 손/손가락 피부가 나타나면 정지 상태여도 즉시 감지
-                if ((!bgWasStrictSkin && diffBg >= reqBgDiff) || diffBg >= 62) {
-                  isForeignSkin = true;
-                }
-              }
-            }
+            // 머리카락·배경(비피부) 위에 새 손/손가락 피부가 나타나면 정지 상태여도 감지
+            const isForeignSkin = isHandSkin && ((!bgWasSkin && diffBg >= reqBgDiff) || diffBg >= 68);
 
             // 정수리 위 빈 공간(벽/천장)으로 어두운 손 실루엣·소매·손목이 내려오는 경우 포착
             const inAboveCrownSpace = (ny < crownSilY && Math.abs(nx - fcx) <= faceRef.w * 1.05);
@@ -3605,7 +3608,7 @@
 
             // 감지 중인 손/손가락 픽셀은 배경에 흡수되지 않도록 동결 (손을 머리에 올려놓고 가만히 있어도 유지!)
             const shouldFreezeBg = !inCooldown && (
-              isForeignSkin ||
+              (isForeignSkin && !skinFreezeExpired) ||
               mpAlreadyTouching ||
               (isForeignSil && !silFreezeExpired)
             );
@@ -3639,10 +3642,6 @@
 
           if (inCooldown) continue;
           if (diffPrev < CONFIG.WIGGLE_DIFF_TH) continue;
-
-          // 본인 얼굴 하단·귀·목 제외
-          const dxLower = (nx - fcx) / frxLower;
-          if (dxLower * dxLower + dyLowerSq <= 1.0) continue;
           if (ny > neckTopY && Math.abs(nx - fcx) < neckHalfW) continue;
 
           if (isGrayOrAchromatic(r, g, b)) {
@@ -3682,8 +3681,13 @@
         upperSkinTotal >= CONFIG.UPPER_SKIN_MIN_PX &&
         maxUpperSkinCell >= CONFIG.UPPER_SKIN_MIN_CELL;
 
-      if (upperSkinFrameOk) upperSkinStreak = Math.min(10, upperSkinStreak + 1);
-      else upperSkinStreak = 0;
+      if (upperSkinFrameOk) {
+        upperSkinStreak = Math.min(10, upperSkinStreak + 1);
+        if (upperSkinFreezeSince === 0) upperSkinFreezeSince = nowMs;
+      } else {
+        upperSkinStreak = 0;
+        upperSkinFreezeSince = 0;
+      }
 
       // (2) 정수리 위 빈 공간 손 실루엣/소매 진입 판정
       let upperSilTotal = 0;
@@ -3711,9 +3715,10 @@
         upperSilFreezeSince = 0;
       }
 
-      const upperSkinConfirmed =
+      const upperSkinConfirmed = !skinFreezeExpired && (
         upperSkinStreak >= 2 ||
-        (upperSkinFrameOk && upperMotionPx >= 5 && upperSkinTotal >= 12);
+        (upperSkinFrameOk && upperMotionPx >= 5 && upperSkinTotal >= 14)
+      );
       const upperSilConfirmed = upperSilStreak >= 2 && !silFreezeExpired;
 
       if (upperSkinConfirmed || upperSilConfirmed) {
@@ -4283,6 +4288,7 @@
       upperSkinStreak = 0;
       upperSilStreak = 0;
       lastUpperHitMs = 0;
+      upperSkinFreezeSince = 0;
       upperSilFreezeSince = 0;
       lastWiggleMarkers = [];
       lastUpperMarkers = [];
@@ -4330,9 +4336,9 @@
             },
             runningMode: "VIDEO",
             numHands: 2,
-            minHandDetectionConfidence: 0.28,
-            minHandPresenceConfidence: 0.28,
-            minTrackingConfidence: 0.25
+            minHandDetectionConfidence: 0.36,
+            minHandPresenceConfidence: 0.36,
+            minTrackingConfidence: 0.32
           }
         );
         faceDetector = await createWithFallback(
@@ -4748,14 +4754,14 @@
           // BlazeFace keypoints[3] = 입 중앙 (밑입술 바로 위)
           const mouthNormY = kpMouth ? kpMouth.y : null;
 
-          // BlazeFace 눈 키포인트 기반 눈썹 선(browY) 계산
-          let browY = rawFace.y + rawFace.h * 0.24;
+          // BlazeFace 눈 키포인트 기반 눈썹 윗선(browY) 계산 (눈썹 자체는 포함하지 않도록 눈 위 15%)
+          let browY = rawFace.y + rawFace.h * 0.18;
           if (kpEyeR && kpEyeL) {
             const eyeY = (kpEyeR.y + kpEyeL.y) * 0.5;
-            browY = eyeY - rawFace.h * 0.11;
+            browY = eyeY - rawFace.h * 0.15;
           }
-          const minBrow = rawFace.y + rawFace.h * 0.10;
-          const maxBrow = rawFace.y + rawFace.h * 0.34;
+          const minBrow = rawFace.y + rawFace.h * 0.02;
+          const maxBrow = rawFace.y + rawFace.h * 0.24;
           browY = Math.max(minBrow, Math.min(maxBrow, browY));
           lastBrowY = lastFaceSeen === 0 ? browY : (lastBrowY * 0.65 + browY * 0.35);
 
@@ -4812,6 +4818,7 @@
 
         for (const lmList of hands) {
           let totalStrictSkinPts = 0;
+          let totalRelaxedSkinPts = 0;
           let inUpperPts = 0;
           let inUpperRelaxedSkinPts = 0;
           let inLowerPts = 0;
@@ -4832,6 +4839,7 @@
 
             if (currWorkData) {
               const { skinPx, upperSkinPx, grayPx } = sampleLandmarkColor(currWorkData, pt.x, pt.y);
+              if (upperSkinPx >= 1) totalRelaxedSkinPts++;
               if (skinPx >= 1) {
                 totalStrictSkinPts++;
                 if (inLower) inLowerStrictSkinPts++;
@@ -4844,10 +4852,10 @@
             }
           }
 
-          // 1) 눈썹 위 구역: 손가락 1개 이상 피부 확인되거나, 실루엣/역광이라도 4개 이상 랜드마크가 눈썹 위에 있으면 즉시 감지
+          // 1) 눈썹 위 구역: 실제 손 랜드마크가 2개 이상 눈썹 위에 있고 피부색이 확인되거나, 역광/실루엣 손이 5개 이상 잡힐 때 감지
           const upperHandHit = (
-            (inUpperPts >= 1 && (!currWorkData || inUpperRelaxedSkinPts >= 1)) ||
-            inUpperPts >= 4
+            (inUpperPts >= 2 && (!currWorkData || (inUpperRelaxedSkinPts >= 1 && totalRelaxedSkinPts >= 3))) ||
+            inUpperPts >= 5
           );
           if (upperHandHit) {
             validHands.push(lmList);
