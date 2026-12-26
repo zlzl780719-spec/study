@@ -986,8 +986,10 @@
       BELL_MAX_COUNT: 3,            // 감지 벨 3회 울린 이후부터 삐소리 전환
       RESUME_WINDOW_MS: 5000,       // 끊기고 5초 이내 재진행 시 유예/감지 이어서 진행
       HEAD_MARGIN: 1.0,             // 기준 배율 100%
-      HEAD_SIDE_EXPAND: 1.1,        // 머리 가로 양옆 각각 110% (1.1배)
-      HEAD_UPPER_SIDE_EXPAND: 1.28, // 눈썹 위 구역 가로 128% (위·옆에서 내려오는 손 포착)
+      HEAD_SIDE_EXPAND: 1.1,        // 일반 거리: 머리 가로 양옆 각각 110%
+      HEAD_SIDE_EXPAND_CLOSE: 0.78, // 근접 구도(얼굴 크게 찍힐 때): 화면 밖 잘림·소매 방지용 78% 자동 축소
+      HEAD_UPPER_SIDE_EXPAND: 1.28, // 일반 거리: 눈썹 위 구역 가로 128%
+      HEAD_UPPER_SIDE_CLOSE: 0.86,  // 근접 구도: 눈썹 위 구역 가로 86% 자동 축소
       HEAD_TOP_EXPAND: 1.65,        // 머리 위쪽으로 넉넉히 확장 (화면 최상단까지)
       HEAD_BOTTOM_EXTENT: 0.22,     // 아래쪽 범위: 밑입술 위(입 중앙) 기준
       VOLUME: 1.0,                  // 알림 볼륨 100%
@@ -1004,7 +1006,7 @@
       WIGGLE_STREAK_REQ: 2,         // 2연속 프레임 확인 (단발 튐 차단)
       UPPER_SKIN_MIN_PX: 10,        // 눈썹 위(이마 제외) 손/손가락 최소 픽셀 수
       UPPER_SKIN_MIN_CELL: 5,       // 눈썹 위 단일 셀 최소 밀집 픽셀 수
-      UPPER_HAIR_BG_DIFF: 46,       // 머리카락(어두운 배경) 위 새 손/손가락 변화량 임계값
+      UPPER_HAIR_BG_DIFF: 42,       // 머리카락(빛번짐/어두운 배경) 위 새 손/손가락 변화량 임계값
       UPPER_WALL_BG_DIFF: 52,       // 밝은 배경(벽) 위 새 손/손가락 변화량 임계값
       UPPER_SIL_BG_DIFF: 58,        // 정수리 위 빈 공간 실루엣/소매 진입 변화량 임계값
       UPPER_SIL_MIN_PX: 16,         // 정수리 위 실루엣 최소 픽셀 수
@@ -3271,8 +3273,18 @@
       lastUpperMarkers = [];
     }
 
+    // 천장 스포트라이트·렌즈 유분 가로 빛번짐(과노출 흰색·청백색) 차단
+    function isLensFlare(r, g, b) {
+      const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      if (minC >= 205 || (r + g + b) >= 650) return true;
+      if (maxC >= 170 && b >= r - 6 && (maxC - minC) <= 48) return true;
+      return false;
+    }
+
     // 회색·검정·은색(무채색 볼펜 포함) 엄격 차단
     function isGrayOrAchromatic(r, g, b) {
+      if (isLensFlare(r, g, b)) return true;
       const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
       const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
       if (maxC < 68 || minC > 235) return true;
@@ -3306,6 +3318,7 @@
 
     // 눈썹 위 전용 손·손가락 피부색 판별 (그늘진 손등/머리카락 사이 손가락/천장 조명 반사까지 폭넓게 포착, 검정 머리카락·회색 벽 차단)
     function isUpperHandSkin(r, g, b) {
+      if (isLensFlare(r, g, b)) return false;
       const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
       const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
       if (maxC < 48 || minC > 242) return false;
@@ -3339,6 +3352,7 @@
           if (x < 0 || x >= WORK_W) continue;
           const idx = (rowOff + x) * 4;
           const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+          if (isLensFlare(r, g, b)) continue;
           if (isSkinNonGray(r, g, b)) {
             skinPx++;
             upperSkinPx++;
@@ -3511,9 +3525,10 @@
         ? browNormY
         : (faceRef.y + faceRef.h * 0.24);
 
-      // 눈썹 위 구역은 가로를 128%로 넓혀 위·옆에서 내려오는 손/손목까지 포착
-      const upperX0 = Math.max(0, fcx - faceRef.w * CONFIG.HEAD_UPPER_SIDE_EXPAND);
-      const upperX1 = Math.min(1, fcx + faceRef.w * CONFIG.HEAD_UPPER_SIDE_EXPAND);
+      // 거리에 따라 눈썹 위 가로 폭 자동 보정 (근접 구도에서는 화면 밖 잘림/소매 침범 방지)
+      const upperSideExp = getAdaptiveExpand(faceRef.w, CONFIG.HEAD_UPPER_SIDE_EXPAND, CONFIG.HEAD_UPPER_SIDE_CLOSE);
+      const upperX0 = Math.max(0, fcx - faceRef.w * upperSideExp);
+      const upperX1 = Math.min(1, fcx + faceRef.w * upperSideExp);
       const crownSilY = faceRef.y - faceRef.h * 0.42;
 
       const scanX0 = Math.max(0, Math.floor(Math.min(box.x, upperX0) * WORK_W));
@@ -3593,11 +3608,14 @@
           // ========================================
           // ZONE 1: 눈썹 위 머리카락·정수리·머리 바깥 구역 — 손같은 형태/피부 적극 포착
           // ========================================
+          // 렌즈 플레어(스포트라이트 빛줄기) 픽셀은 감지·배경오염 모두 제외
+          if (isLensFlare(r, g, b)) continue;
+
           if (isAboveBrow) {
             const isHandSkin = isUpperHandSkin(r, g, b);
             const bgLuma = 0.299 * bgR[p] + 0.587 * bgG[p] + 0.114 * bgB[p];
             const bgWasSkin = isUpperHandSkin(bgR[p], bgG[p], bgB[p]);
-            const reqBgDiff = bgLuma < 90 ? CONFIG.UPPER_HAIR_BG_DIFF : CONFIG.UPPER_WALL_BG_DIFF;
+            const reqBgDiff = bgLuma < 125 ? CONFIG.UPPER_HAIR_BG_DIFF : CONFIG.UPPER_WALL_BG_DIFF;
 
             // 머리카락·배경(비피부) 위에 새 손/손가락 피부가 나타나면 정지 상태여도 감지
             const isForeignSkin = isHandSkin && ((!bgWasSkin && diffBg >= reqBgDiff) || diffBg >= 68);
@@ -4348,7 +4366,7 @@
               modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite"
             },
             runningMode: "VIDEO",
-            minDetectionConfidence: 0.45
+            minDetectionConfidence: 0.25
           }
         );
         modelReady = true;
@@ -4645,18 +4663,24 @@
       renderCalendar();
     }
 
+    function getAdaptiveExpand(faceW, baseExpand, closeExpand) {
+      // 얼굴 폭이 화면의 26% 이하(일반 거리)면 기본 배율, 44% 이상(근접 각도)이면 자동으로 축소해 화면 안에 깔끔하게 맞춤
+      const t = Math.max(0, Math.min(1, (faceW - 0.26) / 0.18));
+      return baseExpand * (1 - t) + closeExpand * t;
+    }
+
     function getExpandedHeadBox(raw, mouthNormY = null) {
       const scale = CONFIG.HEAD_MARGIN;
       const cx = raw.x + raw.w / 2;
       const cy = raw.y + raw.h / 2;
-      // 양옆 각각 110%(1.1배), 위로만 130%(1.3배), 아래쪽은 밑입술 위(입 중앙) 기준
-      const left = Math.max(0, cx - raw.w * CONFIG.HEAD_SIDE_EXPAND * scale);
-      const right = Math.min(1, cx + raw.w * CONFIG.HEAD_SIDE_EXPAND * scale);
+      const sideExp = getAdaptiveExpand(raw.w, CONFIG.HEAD_SIDE_EXPAND, CONFIG.HEAD_SIDE_EXPAND_CLOSE);
+      const left = Math.max(0, cx - raw.w * sideExp * scale);
+      const right = Math.min(1, cx + raw.w * sideExp * scale);
       const top = Math.max(0, raw.y - raw.h * CONFIG.HEAD_TOP_EXPAND * scale);
       let bottom = cy + raw.h * CONFIG.HEAD_BOTTOM_EXTENT * scale;
       if (typeof mouthNormY === "number" && !isNaN(mouthNormY)) {
-        const minBottom = raw.y + raw.h * 0.58;
-        const maxBottom = raw.y + raw.h * 0.80;
+        const minBottom = raw.y + raw.h * 0.56;
+        const maxBottom = raw.y + raw.h * 0.78;
         bottom = Math.max(minBottom, Math.min(maxBottom, mouthNormY));
       }
       bottom = Math.min(1, bottom);
@@ -4715,6 +4739,7 @@
       }
 
       if (modelReady && video.readyState >= 2 && video.videoWidth > 0) {
+        try {
         const vw = video.videoWidth;
         const vh = video.videoHeight;
         if (canvas.width !== vw || canvas.height !== vh) {
@@ -4733,7 +4758,16 @@
         let headSizeShift = 0;
         const faceRes = faceDetector.detectForVideo(video, ts);
         if (faceRes.detections && faceRes.detections.length > 0) {
-          const det0 = faceRes.detections[0];
+          // 여러 얼굴이 잡히면 가장 크게 찍힌 본인 얼굴 선택
+          let det0 = faceRes.detections[0];
+          if (faceRes.detections.length > 1) {
+            let bestArea = 0;
+            for (const cand of faceRes.detections) {
+              const cb = cand.boundingBox;
+              const area = cb ? (cb.width * cb.height) : 0;
+              if (area > bestArea) { bestArea = area; det0 = cand; }
+            }
+          }
           const b = det0.boundingBox;
           const rawFace = {
             x: b.originX / vw,
@@ -4813,8 +4847,9 @@
         const activeBrowY = lastRawFace ? lastBrowY : (headBox.y + headBox.h * 0.55);
         const activeFaceCx = lastRawFace ? (lastRawFace.x + lastRawFace.w * 0.5) : (headBox.x + headBox.w * 0.5);
         const activeFaceW = lastRawFace ? lastRawFace.w : (headBox.w * 0.45);
-        const mpUpperX0 = Math.max(0, Math.min(headBox.x, activeFaceCx - activeFaceW * CONFIG.HEAD_UPPER_SIDE_EXPAND));
-        const mpUpperX1 = Math.min(1, Math.max(headBox.x + headBox.w, activeFaceCx + activeFaceW * CONFIG.HEAD_UPPER_SIDE_EXPAND));
+        const mpUpperSideExp = getAdaptiveExpand(activeFaceW, CONFIG.HEAD_UPPER_SIDE_EXPAND, CONFIG.HEAD_UPPER_SIDE_CLOSE);
+        const mpUpperX0 = Math.max(0, Math.min(headBox.x, activeFaceCx - activeFaceW * mpUpperSideExp));
+        const mpUpperX1 = Math.min(1, Math.max(headBox.x + headBox.w, activeFaceCx + activeFaceW * mpUpperSideExp));
 
         for (const lmList of hands) {
           let totalStrictSkinPts = 0;
@@ -4924,8 +4959,18 @@
           alertBar.className = "alert-bar away";
           statusText.textContent = "자리 비움 · 측정 일시정지 (복귀 시 자동 재개)";
           ctx.clearRect(0, 0, vw, vh);
-          if (!videoHidden && !dimOverlay.classList.contains("show") && postureEnabled) {
-            drawHorizontalLine(vw, vh, false);
+          if (!videoHidden && !dimOverlay.classList.contains("show")) {
+            const bx1 = Math.max(2, headBox.x * vw);
+            const by1 = Math.max(2, headBox.y * vh);
+            const bx2 = Math.min(vw - 2, (headBox.x + headBox.w) * vw);
+            const by2 = Math.min(vh - 2, (headBox.y + headBox.h) * vh);
+            ctx.save();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = "rgba(148, 163, 184, 0.65)";
+            ctx.setLineDash([6, 4]);
+            ctx.strokeRect(bx1, by1, Math.max(8, bx2 - bx1), Math.max(8, by2 - by1));
+            ctx.restore();
+            if (postureEnabled) drawHorizontalLine(vw, vh, false);
           }
           scheduleNextFrame();
           return;
@@ -5057,10 +5102,14 @@
 
         ctx.clearRect(0, 0, vw, vh);
         if (!videoHidden && !dimOverlay.classList.contains("show")) {
+          const bx1 = Math.max(2, headBox.x * vw);
+          const by1 = Math.max(2, headBox.y * vh);
+          const bx2 = Math.min(vw - 2, (headBox.x + headBox.w) * vw);
+          const by2 = Math.min(vh - 2, (headBox.y + headBox.h) * vh);
           ctx.lineWidth = 3;
           ctx.strokeStyle = touching ? "#ef4444" : "#22c55e";
           ctx.setLineDash(!faceFound ? [6, 4] : []);
-          ctx.strokeRect(headBox.x * vw, headBox.y * vh, headBox.w * vw, headBox.h * vh);
+          ctx.strokeRect(bx1, by1, Math.max(8, bx2 - bx1), Math.max(8, by2 - by1));
           ctx.setLineDash([]);
 
           if (postureEnabled) {
@@ -5130,6 +5179,7 @@
             }
           }
         }
+        } catch (_) {}
       }
 
       scheduleNextFrame();
