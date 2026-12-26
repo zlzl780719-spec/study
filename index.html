@@ -126,6 +126,7 @@
     }
     .tl-sum-pill.study { color: #ff9c52; border-color: rgba(255,115,21,0.3); }
     .tl-sum-pill.rest { color: #7dd3fc; border-color: rgba(56,189,248,0.28); }
+    .tl-sum-pill.alert { color: #fca5a5; border-color: rgba(239,68,68,0.34); }
     .tl-sum-pill.away { color: #cbd5e1; border-color: rgba(148,163,184,0.28); }
     .tl-list {
       flex: 1;
@@ -866,7 +867,7 @@
       <span id="statusText">카메라 꺼짐</span>
       <span class="meta-right">
         <span id="todayLive" class="today-chip">오늘 0:00:00</span>
-        <span class="count">감지 <b id="touchCount">0</b>회</span>
+        <span class="count">감지 <b id="touchCount">0</b>초</span>
       </span>
     </div>
 
@@ -1016,6 +1017,7 @@
 
     const SETTINGS_KEY = "head_posture_settings_v3";
     const RECORDS_KEY = "head_posture_study_records_v1";
+    const ALERT_RECORDS_KEY = "head_posture_alert_records_v1";
     const SUBJECTS_KEY = "head_posture_subject_records_v1";
     const TIMELINE_KEY = "head_posture_timeline_v1";
     const ACTIVE_SESSION_KEY = "head_posture_active_session_v1";
@@ -1588,9 +1590,31 @@
       return {};
     }
 
+    function loadAlertRecords() {
+      try {
+        const raw = localStorage.getItem(ALERT_RECORDS_KEY);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          const clean = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === "number" && v >= 0) {
+              clean[k] = Math.floor(v);
+            }
+          }
+          return clean;
+        }
+      } catch (_) {}
+      return {};
+    }
+
     const saved = loadSavedSettings();
     let studyRecords = loadRecords();
+    let alertRecords = loadAlertRecords();
     let subjectRecords = loadSubjectRecords();
+    let alertCarryMs = 0;
+    let alertTickLastMs = null;
+    let episodeGraceCredited = false;
 
     let postureLineY = saved.postureLinePct / 100;
     let postureEnabled = saved.postureEnabled;
@@ -1632,6 +1656,7 @@
         store.put({
           savedAt: Date.now(),
           records: studyRecords,
+          alerts: alertRecords,
           subjects: subjectRecords,
           timelines: buildExportTimelinesSnapshot(),
           settings: {
@@ -1673,6 +1698,14 @@
             }
           }
         }
+        if (data.alerts && typeof data.alerts === "object") {
+          for (const [k, v] of Object.entries(data.alerts)) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === "number" && v > (alertRecords[k] || 0)) {
+              alertRecords[k] = Math.floor(v);
+              changed = true;
+            }
+          }
+        }
         if (data.subjects && typeof data.subjects === "object") {
           const validIds = new Set(SUBJECTS.map(s => s.id));
           for (const [k, obj] of Object.entries(data.subjects)) {
@@ -1703,10 +1736,12 @@
         if (changed) {
           syncAllStudyRecordsFromTimelines();
           saveRecords(true);
+          saveAlertRecords(true);
           saveSubjectRecords(true);
           saveTimelineRecords(true);
           syncSubjectButtons();
           updateTodayLiveDisplay();
+          updateTodayAlertDisplay();
           renderCalendar();
         }
       } catch (_) {}
@@ -1728,6 +1763,20 @@
     function saveRecords(skipMirror = false) {
       try { localStorage.setItem(RECORDS_KEY, JSON.stringify(studyRecords)); } catch (_) {}
       if (!skipMirror) scheduleIDBMirror();
+    }
+
+    function saveAlertRecords(skipMirror = false) {
+      try { localStorage.setItem(ALERT_RECORDS_KEY, JSON.stringify(alertRecords)); } catch (_) {}
+      if (!skipMirror) scheduleIDBMirror();
+    }
+
+    function getDayAlertSeconds(dayKey) {
+      return Math.max(0, Math.floor(alertRecords[dayKey] || 0));
+    }
+
+    function updateTodayAlertDisplay(nowMs = Date.now()) {
+      const todayKey = getStudyDayKey(nowMs);
+      touchCountEl.textContent = String(getDayAlertSeconds(todayKey));
     }
 
     function saveSubjectRecords(skipMirror = false) {
@@ -2057,9 +2106,11 @@
         });
       }
 
+      const alertSec = getDayAlertSeconds(selectedDayKey);
+
       if (rawList.length === 0) {
         tlSub.textContent = "0건";
-        tlSummary.innerHTML = "";
+        tlSummary.innerHTML = alertSec > 0 ? `<span class="tl-sum-pill alert">감지 ${alertSec}초</span>` : "";
         tlList.innerHTML = `<div class="tl-empty">기록된 타임라인이 없습니다.<br/>감지를 시작하면 공부·휴식·자리비움이<br/>시간순으로 자동 기록됩니다.</div>`;
         return;
       }
@@ -2077,6 +2128,7 @@
       const pills = [];
       if (sumStudy > 0) pills.push(`<span class="tl-sum-pill study">공부 ${formatDurationKo(sumStudy)}</span>`);
       if (sumRest > 0) pills.push(`<span class="tl-sum-pill rest">휴식 ${formatDurationKo(sumRest)}</span>`);
+      if (alertSec > 0) pills.push(`<span class="tl-sum-pill alert">감지 ${alertSec}초</span>`);
       if (sumAway > 0) pills.push(`<span class="tl-sum-pill away">자리비움 ${formatDurationKo(sumAway)}</span>`);
       tlSummary.innerHTML = pills.join("");
 
@@ -2495,11 +2547,15 @@
           }
         }
         syncAllStudyRecordsFromTimelines(nowMs);
+        alertCarryMs = 0;
+        alertTickLastMs = null;
         focusCalendarOnStudyDay(currentStudyDay);
         saveRecords();
+        saveAlertRecords();
         saveTimelineRecords();
         syncSubjectButtons();
         updateTodayLiveDisplay(nowMs);
+        updateTodayAlertDisplay(nowMs);
         renderCalendar(nowMs);
         return true;
       }
@@ -2822,14 +2878,16 @@
     function buildBackupPayload() {
       syncAllStudyRecordsFromTimelines();
       saveRecords();
+      saveAlertRecords();
       saveSubjectRecords();
       saveTimelineRecords();
       saveActiveSessionCheckpoint(Date.now(), null, wantRunning);
       saveSettings();
       return {
-        version: 4,
+        version: 5,
         exportedAt: new Date().toISOString(),
         records: studyRecords,
+        alerts: alertRecords,
         subjects: subjectRecords,
         timelines: buildExportTimelinesSnapshot(),
         settings: {
@@ -2895,10 +2953,19 @@
         }
         saveTimelineRecords();
       }
+      if (data.alerts && typeof data.alerts === "object") {
+        for (const [k, v] of Object.entries(data.alerts)) {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === "number" && v >= 0) {
+            alertRecords[k] = Math.max(alertRecords[k] || 0, Math.floor(v));
+          }
+        }
+        saveAlertRecords();
+      }
       syncAllStudyRecordsFromTimelines();
       saveRecords();
       writeMirrorToIDBNow();
       updateTodayLiveDisplay();
+      updateTodayAlertDisplay();
       renderCalendar();
       alert(`기록 복원 완료 (일간 ${count}일 · 타임라인 ${tlDays}일 반영됨)`);
     }
@@ -3121,7 +3188,6 @@
       };
     }
 
-    let alertCount = 0;
     const touchState = createViolationTracker();
     const slouchState = createViolationTracker();
     let lastSlouchSeenMs = 0;
@@ -3480,29 +3546,300 @@
       errorBox.innerHTML = "";
     }
 
-    // Audio (Only for head/posture alert beeps)
-    function initAudio() {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      if (!audioCtx) audioCtx = new AC();
-      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    // =========================================
+    // Long-Session Audio Engine (Web Audio + HTMLAudio WAV Fallback + Keep-Alive)
+    // =========================================
+    let audioCtxStalled = false;
+    let audioHeartbeatCtxTime = -1;
+    let audioHeartbeatWallMs = 0;
+    let audioRecovering = false;
+    let beepAudioEl = null;
+    let alarmAudioEl = null;
+    let htmlAudioUnlocked = false;
+    let htmlAudioAlarmActive = false;
+
+    function createWavBlobUrl(samples, sampleRate = 22050) {
+      const numSamples = samples.length;
+      const dataSize = numSamples * 2;
+      const buffer = new ArrayBuffer(44 + dataSize);
+      const view = new DataView(buffer);
+      const writeStr = (off, s) => {
+        for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+      };
+      writeStr(0, "RIFF");
+      view.setUint32(4, 36 + dataSize, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, "data");
+      view.setUint32(40, dataSize, true);
+      let off = 44;
+      for (let i = 0; i < numSamples; i++) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(off, s < 0 ? Math.round(s * 32768) : Math.round(s * 32767), true);
+        off += 2;
+      }
+      return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
     }
 
-    function unlockAudio() {
-      initAudio();
-      if (!audioCtx) return;
+    function ensureHtmlAudioElements() {
+      if (beepAudioEl && alarmAudioEl) return;
+      try {
+        const sr = 22050;
+        // 1) 0.24초 짧은 알림 벨 (880Hz -> 780Hz)
+        const nBeep = Math.floor(sr * 0.24);
+        const beepSamples = new Float32Array(nBeep);
+        let phase = 0;
+        for (let i = 0; i < nBeep; i++) {
+          const t = i / sr;
+          const freq = t < 0.11 ? 880 : 780;
+          phase += (2 * Math.PI * freq) / sr;
+          let env = 0;
+          if (t < 0.015) env = t / 0.015;
+          else if (t < 0.22) env = Math.pow(0.001, (t - 0.015) / 0.205);
+          beepSamples[i] = Math.sin(phase) * env * 0.85;
+        }
+        beepAudioEl = new Audio(createWavBlobUrl(beepSamples, sr));
+        beepAudioEl.preload = "auto";
+        beepAudioEl.setAttribute("playsinline", "");
+        beepAudioEl.volume = CONFIG.VOLUME;
+
+        // 2) 0.50초 무이음 루프 연속 삐소리 (1380Hz 부드러운 사각파 = 정확히 690주기)
+        const nAlarm = Math.floor(sr * 0.5);
+        const alarmSamples = new Float32Array(nAlarm);
+        for (let i = 0; i < nAlarm; i++) {
+          const t = i / sr;
+          const w = 2 * Math.PI * 1380 * t;
+          alarmSamples[i] = (Math.sin(w) + 0.30 * Math.sin(3 * w)) * 0.36;
+        }
+        alarmAudioEl = new Audio(createWavBlobUrl(alarmSamples, sr));
+        alarmAudioEl.preload = "auto";
+        alarmAudioEl.loop = true;
+        alarmAudioEl.setAttribute("playsinline", "");
+        alarmAudioEl.volume = CONFIG.VOLUME;
+      } catch (_) {}
+    }
+
+    function unlockHtmlAudio() {
+      if (htmlAudioUnlocked) return;
+      ensureHtmlAudioElements();
+      const prime = (el, isAlarmEl) => {
+        if (!el) return;
+        if (isAlarmEl && htmlAudioAlarmActive) return;
+        try {
+          if (!el.paused && !el.ended) return;
+          el.muted = true;
+          const p = el.play();
+          if (p && typeof p.then === "function") {
+            p.then(() => {
+              if (!(isAlarmEl && htmlAudioAlarmActive)) {
+                el.pause();
+                el.currentTime = 0;
+              }
+              el.muted = false;
+              htmlAudioUnlocked = true;
+            }).catch(() => { el.muted = false; });
+          } else {
+            el.pause();
+            el.currentTime = 0;
+            el.muted = false;
+            htmlAudioUnlocked = true;
+          }
+        } catch (_) {
+          try { el.muted = false; } catch (__) {}
+        }
+      };
+      prime(beepAudioEl, false);
+      prime(alarmAudioEl, true);
+    }
+
+    function playHtmlFallbackBeep() {
+      ensureHtmlAudioElements();
+      if (!beepAudioEl) return;
+      try {
+        beepAudioEl.muted = false;
+        beepAudioEl.volume = CONFIG.VOLUME;
+        beepAudioEl.pause();
+        beepAudioEl.currentTime = 0;
+        const p = beepAudioEl.play();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } catch (_) {}
+    }
+
+    function startHtmlFallbackAlarm() {
+      ensureHtmlAudioElements();
+      if (!alarmAudioEl) return;
+      if (htmlAudioAlarmActive && !alarmAudioEl.paused) return;
+      htmlAudioAlarmActive = true;
+      try {
+        alarmAudioEl.muted = false;
+        alarmAudioEl.volume = CONFIG.VOLUME;
+        alarmAudioEl.loop = true;
+        if (alarmAudioEl.paused) {
+          alarmAudioEl.currentTime = 0;
+          const p = alarmAudioEl.play();
+          if (p && typeof p.catch === "function") {
+            p.catch(() => { htmlAudioAlarmActive = false; });
+          }
+        }
+      } catch (_) {
+        htmlAudioAlarmActive = false;
+      }
+    }
+
+    function stopHtmlFallbackAlarm() {
+      htmlAudioAlarmActive = false;
+      if (!alarmAudioEl) return;
+      try {
+        if (!alarmAudioEl.paused) alarmAudioEl.pause();
+        alarmAudioEl.currentTime = 0;
+      } catch (_) {}
+    }
+
+    function attachAudioContextListeners(ctxObj) {
+      if (!ctxObj) return;
+      ctxObj.onstatechange = () => {
+        if (ctxObj !== audioCtx) return;
+        if (ctxObj.state === "running") {
+          audioHeartbeatCtxTime = ctxObj.currentTime;
+          audioHeartbeatWallMs = Date.now();
+          audioCtxStalled = false;
+        } else if (wantRunning && (ctxObj.state === "interrupted" || ctxObj.state === "suspended")) {
+          // iPadOS 'interrupted' / 'suspended' 상태 발생 시 자동 복구 시도
+          ctxObj.resume().catch(() => {});
+          setTimeout(() => {
+            if (wantRunning && audioCtx === ctxObj && ctxObj.state !== "running" && ctxObj.state !== "closed") {
+              ctxObj.resume().catch(() => {});
+            }
+          }, 600);
+        }
+      };
+    }
+
+    function createFreshAudioContext() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (audioCtx) {
+        const old = audioCtx;
+        old.onstatechange = null;
+        audioCtx = null;
+        try { if (old.state !== "closed") old.close().catch(() => {}); } catch (_) {}
+      }
+      audioCtx = new AC();
+      audioCtxStalled = false;
+      audioHeartbeatCtxTime = audioCtx.currentTime;
+      audioHeartbeatWallMs = Date.now();
+      attachAudioContextListeners(audioCtx);
+      return audioCtx;
+    }
+
+    function initAudio(isUserGesture = false) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx || audioCtx.state === "closed" || (isUserGesture && audioCtxStalled)) {
+        createFreshAudioContext();
+      }
+      if (audioCtx && audioCtx.state !== "running") {
+        // 'suspended' 뿐 아니라 iPadOS 전용 'interrupted' 상태도 함께 복구
+        audioCtx.resume().catch(() => {});
+      }
+    }
+
+    function playSilentKeepAlivePulse() {
+      if (!audioCtx || audioCtx.state !== "running") return;
       try {
         const buf = audioCtx.createBuffer(1, 1, 22050);
         const src = audioCtx.createBufferSource();
         src.buffer = buf;
         src.connect(audioCtx.destination);
+        src.onended = () => { try { src.disconnect(); } catch (_) {} };
         src.start(0);
       } catch (_) {}
     }
 
+    function checkAudioCtxClockHealth(nowMs = Date.now()) {
+      if (!audioCtx || audioCtx.state !== "running") return false;
+      const curT = audioCtx.currentTime;
+      if (audioHeartbeatCtxTime < 0 || audioHeartbeatWallMs <= 0) {
+        audioHeartbeatCtxTime = curT;
+        audioHeartbeatWallMs = nowMs;
+        return !audioCtxStalled;
+      }
+      const wallDelta = nowMs - audioHeartbeatWallMs;
+      const ctxDelta = curT - audioHeartbeatCtxTime;
+      if (ctxDelta > 0.02) {
+        audioHeartbeatCtxTime = curT;
+        audioHeartbeatWallMs = nowMs;
+        audioCtxStalled = false;
+        return true;
+      }
+      // 3초 이상 지났는데 AudioContext 시계가 멈춰 있으면 WebKit 오디오 스레드 정지(stalled) 판정
+      if (wallDelta >= 3000 && ctxDelta <= 0.02) {
+        audioCtxStalled = true;
+        return false;
+      }
+      return !audioCtxStalled;
+    }
+
+    function isAudioCtxHealthy(nowMs = Date.now()) {
+      if (!audioCtx || audioCtx.state !== "running") return false;
+      return checkAudioCtxClockHealth(nowMs);
+    }
+
+    function kickOrResumeAudioCtx() {
+      if (!audioCtx || audioRecovering) return;
+      if (audioCtx.state === "closed") {
+        createFreshAudioContext();
+        if (audioCtx) audioCtx.resume().catch(() => {});
+        return;
+      }
+      if (audioCtx.state !== "running") {
+        audioCtx.resume().catch(() => {});
+        return;
+      }
+      if (audioCtxStalled) {
+        // iPadOS WebKit 오디오 출력 정지 시 suspend -> resume으로 CoreAudio 출력 파이프라인 재시동
+        audioRecovering = true;
+        const target = audioCtx;
+        target.suspend()
+          .then(() => {
+            if (audioCtx === target && target.state !== "closed") {
+              return target.resume();
+            }
+          })
+          .then(() => {
+            if (audioCtx === target && target.state === "running") {
+              audioHeartbeatCtxTime = target.currentTime;
+              audioHeartbeatWallMs = Date.now();
+              playSilentKeepAlivePulse();
+            }
+          })
+          .catch(() => {})
+          .finally(() => { audioRecovering = false; });
+      }
+    }
+
+    function unlockAudio() {
+      initAudio(true);
+      unlockHtmlAudio();
+      if (!audioCtx) return;
+      playSilentKeepAlivePulse();
+      if (audioCtx.state === "running") {
+        audioHeartbeatCtxTime = audioCtx.currentTime;
+        audioHeartbeatWallMs = Date.now();
+        audioCtxStalled = false;
+      }
+    }
+
     function resumeAudioOnTouch() {
       if (wantRunning) {
-        if (!audioCtx || audioCtx.state === "suspended") {
+        if (!audioCtx || audioCtx.state !== "running" || audioCtxStalled || !htmlAudioUnlocked) {
           unlockAudio();
         }
       }
@@ -3510,26 +3847,66 @@
     document.addEventListener("pointerdown", resumeAudioOnTouch, { passive: true });
     document.addEventListener("touchstart", resumeAudioOnTouch, { passive: true });
 
+    // 블루투스/유선 이어폰 재연결·오디오 경로 변경 시 자동 복구
+    if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === "function") {
+      navigator.mediaDevices.addEventListener("devicechange", () => {
+        if (!wantRunning) return;
+        initAudio(false);
+        if (audioCtx && audioCtx.state === "running") {
+          playSilentKeepAlivePulse();
+        }
+      });
+    }
+
+    // 20초마다 장시간 유휴 오디오 세션 슬립 방지(무음 펄스) + 오디오 시계 멈춤 감시
+    setInterval(() => {
+      if (!wantRunning) return;
+      const now = Date.now();
+      if (!audioCtx || audioCtx.state === "closed") {
+        initAudio(false);
+        return;
+      }
+      if (audioCtx.state !== "running") {
+        audioCtx.resume().catch(() => {});
+        return;
+      }
+      if (!checkAudioCtxClockHealth(now)) {
+        kickOrResumeAudioCtx();
+        return;
+      }
+      playSilentKeepAlivePulse();
+    }, 20000);
+
     function playShortBeep() {
-      initAudio();
-      if (!audioCtx) return;
-      const now = audioCtx.currentTime;
-      const peakGain = 0.9 * CONFIG.VOLUME;
+      initAudio(false);
+      if (isAudioCtxHealthy()) {
+        try {
+          const now = audioCtx.currentTime;
+          const peakGain = 0.9 * CONFIG.VOLUME;
 
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(880, now);
-      osc.frequency.setValueAtTime(780, now + 0.11);
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(880, now);
+          osc.frequency.setValueAtTime(780, now + 0.11);
 
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(peakGain, now + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.exponentialRampToValueAtTime(peakGain, now + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
 
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(now);
-      osc.stop(now + 0.24);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.onended = () => {
+            try { osc.disconnect(); gain.disconnect(); } catch (_) {}
+          };
+          osc.start(now);
+          osc.stop(now + 0.24);
+          return;
+        } catch (_) {}
+      }
+      // Web Audio가 interrupted/suspended/stalled 상태이면 즉시 HTMLAudio WAV로 재생하고 백그라운드 복구
+      kickOrResumeAudioCtx();
+      playHtmlFallbackBeep();
     }
 
     let alarmOsc = null;
@@ -3538,43 +3915,56 @@
     let alarmWatchdog = null;
     let episodeBellCount = 0;
 
+    function isAlarmPlaying() {
+      return !!(alarmOsc || htmlAudioAlarmActive);
+    }
+
     function startAlarmTone() {
-      initAudio();
-      if (!audioCtx) return;
+      initAudio(false);
       if (alarmWatchdog) { clearTimeout(alarmWatchdog); alarmWatchdog = null; }
       // 프레임 중단/화면 이탈 시 삐소리가 멈추지 않는 현상 방지용 1.3초 안전 타이머
       alarmWatchdog = setTimeout(() => stopAlarmTone(), 1300);
 
-      if (alarmOsc) return;
-      const now = audioCtx.currentTime;
-      const osc = audioCtx.createOscillator();
-      const filter = audioCtx.createBiquadFilter();
-      const gain = audioCtx.createGain();
+      if (isAudioCtxHealthy()) {
+        stopHtmlFallbackAlarm();
+        if (alarmOsc) return;
+        try {
+          const now = audioCtx.currentTime;
+          const osc = audioCtx.createOscillator();
+          const filter = audioCtx.createBiquadFilter();
+          const gain = audioCtx.createGain();
 
-      // 또렷한 전자 삐소리 (1380Hz 사각파 + 3200Hz 로우패스로 이어폰 귀따가움 방지)
-      osc.type = "square";
-      osc.frequency.setValueAtTime(1380, now);
+          // 또렷한 전자 삐소리 (1380Hz 사각파 + 3200Hz 로우패스로 이어폰 귀따가움 방지)
+          osc.type = "square";
+          osc.frequency.setValueAtTime(1380, now);
 
-      filter.type = "lowpass";
-      filter.frequency.setValueAtTime(3200, now);
-      filter.Q.setValueAtTime(0.8, now);
+          filter.type = "lowpass";
+          filter.frequency.setValueAtTime(3200, now);
+          filter.Q.setValueAtTime(0.8, now);
 
-      const targetGain = 0.34 * CONFIG.VOLUME;
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(targetGain, now + 0.025);
+          const targetGain = 0.34 * CONFIG.VOLUME;
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.exponentialRampToValueAtTime(targetGain, now + 0.025);
 
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(now);
+          osc.connect(filter);
+          filter.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now);
 
-      alarmOsc = osc;
-      alarmFilter = filter;
-      alarmGain = gain;
+          alarmOsc = osc;
+          alarmFilter = filter;
+          alarmGain = gain;
+          return;
+        } catch (_) {}
+      }
+
+      // Web Audio 이상 시 즉시 HTMLAudio 연속 삐소리로 전환 + 백그라운드 복구
+      stopWebAudioAlarmOnly();
+      kickOrResumeAudioCtx();
+      startHtmlFallbackAlarm();
     }
 
-    function stopAlarmTone() {
-      if (alarmWatchdog) { clearTimeout(alarmWatchdog); alarmWatchdog = null; }
+    function stopWebAudioAlarmOnly() {
       if (!alarmOsc) return;
       const osc = alarmOsc;
       const filter = alarmFilter;
@@ -3583,7 +3973,7 @@
       alarmFilter = null;
       alarmGain = null;
       try {
-        if (audioCtx) {
+        if (audioCtx && audioCtx.state === "running") {
           const now = audioCtx.currentTime;
           gain.gain.cancelScheduledValues(now);
           gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value || 0.0001), now);
@@ -3595,15 +3985,25 @@
         } else {
           osc.stop();
           osc.disconnect();
+          filter.disconnect();
+          gain.disconnect();
         }
       } catch (_) {
         try { osc.stop(); } catch (__) {}
       }
     }
 
+    function stopAlarmTone() {
+      if (alarmWatchdog) { clearTimeout(alarmWatchdog); alarmWatchdog = null; }
+      stopWebAudioAlarmOnly();
+      stopHtmlFallbackAlarm();
+    }
+
     function resetViolationState() {
       stopAlarmTone();
       episodeBellCount = 0;
+      alertTickLastMs = null;
+      episodeGraceCredited = false;
       resetTracker(touchState);
       resetTracker(slouchState);
       lastSlouchSeenMs = 0;
@@ -3945,6 +4345,7 @@
       splitCamWaitStartMs = null;
       closeActiveSession(Date.now());
       saveRecords();
+      saveAlertRecords();
       writeMirrorToIDBNow();
       stopRecoveryPolling();
       if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; }
@@ -4169,15 +4570,34 @@
 
         const maxElapsed = Math.max(touchRes.elapsedMs, slouchRes.elapsedMs);
 
-        if (touchRes.triggered && !touchState.counted) {
-          touchState.counted = true;
-          alertCount++;
-          touchCountEl.textContent = String(alertCount);
-        }
-        if (slouchRes.triggered && !slouchState.counted) {
-          slouchState.counted = true;
-          alertCount++;
-          touchCountEl.textContent = String(alertCount);
+        const isAlertingNow = touchRes.triggered || slouchRes.triggered;
+        if (isAlertingNow) {
+          if (!episodeGraceCredited) {
+            episodeGraceCredited = true;
+            alertCarryMs += CONFIG.GRACE_MS;
+          }
+          if (alertTickLastMs !== null) {
+            const dt = Math.min(1000, Math.max(0, nowMs - alertTickLastMs));
+            alertCarryMs += dt;
+          }
+          alertTickLastMs = nowMs;
+
+          const wholeAlertSec = Math.floor(alertCarryMs / 1000);
+          if (wholeAlertSec > 0) {
+            alertCarryMs -= wholeAlertSec * 1000;
+            const alertDayKey = getStudyDayKey(nowMs);
+            alertRecords[alertDayKey] = (alertRecords[alertDayKey] || 0) + wholeAlertSec;
+            saveAlertRecords();
+            updateTodayAlertDisplay(nowMs);
+            if (!dimOverlay.classList.contains("show") && calMode === "daily" && selectedDayKey === alertDayKey) {
+              renderTimeline(nowMs);
+            }
+          }
+        } else {
+          alertTickLastMs = null;
+          if (!hasPendingCarry && !touchState.active && !slouchState.active) {
+            episodeGraceCredited = false;
+          }
         }
 
         const activeReasons = [];
@@ -4195,7 +4615,7 @@
           alertBar.className = "alert-bar danger";
           if (episodeBellCount >= CONFIG.BELL_MAX_COUNT) {
             // 감지 벨 3회 완료 후: 1초 쿨다운(또는 5초 내 재감지) 시점부터 삐소리 연속 재생
-            if (alarmOsc || (resumedTrigger && (nowMs - lastBeepTime) >= 350) || (nowMs - lastBeepTime) >= CONFIG.COOLDOWN_MS) {
+            if (isAlarmPlaying() || (resumedTrigger && (nowMs - lastBeepTime) >= 350) || (nowMs - lastBeepTime) >= CONFIG.COOLDOWN_MS) {
               startAlarmTone();
               lastBeepTime = nowMs;
               statusText.textContent = reasonStr + " 감지 (" + sec + "초 · 삐소리)";
@@ -4428,7 +4848,12 @@
       }
 
       requestWakeLock();
-      initAudio();
+      initAudio(false);
+      if (audioCtx && !checkAudioCtxClockHealth(now)) {
+        kickOrResumeAudioCtx();
+      } else if (audioCtx && audioCtx.state === "running") {
+        playSilentKeepAlivePulse();
+      }
 
       if (hiddenStartMs !== null) {
         const elapsedMs = now - hiddenStartMs;
@@ -4477,6 +4902,7 @@
       syncAllStudyRecordsFromTimelines(now);
       saveSettings(true);
       saveRecords(true);
+      saveAlertRecords(true);
       saveSubjectRecords(true);
       saveTimelineRecords(true);
       saveActiveSessionCheckpoint(now, wantRunning && !isAwayPaused ? (hiddenStartMs || now) : null, wantRunning);
@@ -4520,6 +4946,7 @@
     syncSubjectButtons();
     drawIdleLine();
     updateTodayLiveDisplay();
+    updateTodayAlertDisplay();
     renderCalendar();
     restoreMissingFromIDB();
 
